@@ -1,120 +1,186 @@
-# NSHM Database Generation
+# NSHM Database
 
-This repository contains a script, schema, and Python package for building and
-querying a SQLite database of fault geometry and rupture scenario data from
-the GNS National Seismic Hazard Model (NSHM) 2022.
+A Python package and CLI to build and query a SQLite database of the seismicity rate model (SRM) of the New Zealand National Seismic Hazard Model 2022 (NSHM, GNS Science). The database holds the full source logic tree: every branch, the fault ruptures of the inversion fault model (IFM) and the point sources of the distributed seismicity model (DSM), with the rates of each branch.
 
-## Domain model
+For the source model itself, the source files and how they map to the tables, read [`docs/source_model.md`](docs/source_model.md). The DDL is in [`nshmdb/schema/schema.sql`](nshmdb/schema/schema.sql), the single source of truth for the schema. This README summarises it.
 
-The database describes **rupture scenarios**: possible earthquakes formed by
-one or more faults rupturing together. The core hierarchy is
+## Schema
 
-```mermaid
-graph TD
-    R["Rupture scenario"] --> F1["Fault A"]
-    R --> F2["Fault B"]
-    F1 --> P1["Fault plane"]
-    F1 --> P2["Fault plane"]
-    F2 --> P3["Fault plane"]
-```
+Seventeen tables: a `metadata` table and sixteen tables in three groups:
 
-- **Rupture scenario** — a single possible earthquake from the NSHM logic tree. It has a magnitude, area,length, and (usually) an annual rate of occurrence, and involves one or more faults.
-- **Fault** — a fault (crustal) or a subdivision of a larger fault surface
-  (subduction interface), belonging to a fault system (`Crustal`,
-  `Hikurangi`, or `Puysegur`). 
-  
-  Faults are grouped under a **parent fault**: for crustal fault systems, a parent fault is a named fault such as *"Wellington: Wairarapa"* that is made up of several along-strike segments (each a `fault` row); for the subduction interfaces (Hikurangi, Puysegur), every `fault` row is a section of the (single) subduction surface and currently maps one-to-one with its own `parent_fault` entry, distinguished by NSHM id rather than by name.
-- **Fault plane** — one planar rectangular patch of a fault's surface, defined by the lat/lon of its four corners plus a top and bottom depth. A fault is represented by one or more of these planes (e.g. a bent or multi-segment fault trace), and a rupture's overall geometry is the union of the planes of every fault it involves.
+1. **Logic tree:** `branch_set`, `branch`, `branch_parameter`, `source_file`, `branch_source`.
+2. **Geometry**, stored once per branch set because all its branches share it: `parent_fault`, `fault_section`, `rupture`, `rupture_section` (IFM) and `ds_source`, `ds_nodal_plane`, `ds_hypo_depth` (DSM).
+3. **Values per source file:** `fault_section_slip_rate`, `rupture_rate`, `ds_mfd`, `ds_temporal_model`.
 
-A rupture typically involves many faults, and each fault can participate in many ruptures (a many-to-many relationship), so a fault's geometry is stored once and shared across every rupture scenario that includes it.
-
-## Database schema
-
-The hierarchy above is implemented with the following tables (see
-[`nshmdb/schema/schema.sql`](nshmdb/schema/schema.sql)):
-
-| Table | Represents | Key columns |
-|---|---|---|
-| `rupture` | A rupture scenario | `rupture_id` (PK), `fault_system`, `nshm_id`, `magnitude`, `area`, `len`, `rate` |
-| `rupture_faults` | Join table linking ruptures to the faults they involve | `rupture_id` (FK → `rupture`), `fault_id` (FK → `fault`) |
-| `fault` | A fault / fault section belonging to a parent fault | `fault_id` (PK), `parent_id` (FK → `parent_fault`), `fault_system`, `nshm_id`, `rake`, `tect_type` |
-| `fault_plane` | One rectangular patch of a fault's geometry | `plane_id` (PK), `fault_id` (FK → `fault`), corner lat/lons, `top_depth`, `bottom_depth` |
-| `parent_fault` | A named fault | `parent_id` (PK), `name` |
-| `magnitude_frequency_distribution` | Per-fault magnitude/rate pairs (MFD), used to estimate a fault's activity rate at a given magnitude | `fault_id` (FK → `fault`), `magnitude`, `rate` |
-
-Relationships:
+A branch set is one SRM component: `CRU` (crustal), `HIK` (Hikurangi-Kermadec interface), `PUY` (Puysegur interface) or `SLAB` (intraslab). Each branch uses one inversion solution (not for `SLAB`) and one DS file. The values are keyed by source file, not by branch, because several branches share a DS file. Join through `branch_source` to get the values of a branch.
 
 ```mermaid
 erDiagram
-    parent_fault ||--o{ fault : "grouped into"
-    fault ||--o{ fault_plane : "made up of"
-    fault ||--o{ magnitude_frequency_distribution : "has"
-    fault ||--o{ rupture_faults : "appears in"
-    rupture ||--o{ rupture_faults : "involves"
+    branch_set  ||--o{ branch           : "has"
+    branch      ||--o{ branch_parameter : "parsed tag"
+    branch      ||--o{ branch_source    : "uses"
+    source_file ||--o{ branch_source    : "used by"
+    branch_set  ||--o{ source_file      : "has"
+
+    branch_set   ||--o{ parent_fault    : "has"
+    parent_fault ||--o{ fault_section   : "made of"
+    branch_set   ||--o{ rupture         : "has"
+    rupture      ||--|{ rupture_section : "made of"
+    fault_section ||--o{ rupture_section : "part of"
+    branch_set   ||--o{ ds_source       : "has"
+    ds_source    ||--|{ ds_nodal_plane  : "has"
+    ds_source    ||--|{ ds_hypo_depth   : "has"
+
+    source_file   ||--o{ fault_section_slip_rate : "gives"
+    fault_section ||--|{ fault_section_slip_rate : "has"
+    source_file   ||--o{ rupture_rate      : "gives"
+    rupture       ||--|{ rupture_rate      : "has"
+    source_file   ||--o{ ds_mfd            : "gives"
+    ds_source     ||--|{ ds_mfd            : "has"
+    source_file   ||--o{ ds_temporal_model : "gives"
+    ds_source     ||--o{ ds_temporal_model : "has"
+
+    branch_set {
+        INTEGER branch_set_id PK
+        TEXT    short_name UK "CRU, HIK, PUY, SLAB"
+        TEXT    long_name
+        TEXT    tectonic_region "OpenQuake tectonic region"
+        TEXT    rupture_set_toshi_id "NULL for SLAB"
+    }
+
+    branch {
+        INTEGER branch_id PK
+        INTEGER branch_set_id FK
+        TEXT    tag "e.g. [dmgeodetic, tdFalse, bN[0.823, 2.7], C4.2, s0.66]"
+        REAL    weight "sums to 1 per branch set"
+    }
+
+    branch_parameter {
+        INTEGER branch_id PK, FK
+        TEXT    name PK "dm, td, b, N, C, s, r, d"
+        TEXT    value
+    }
+
+    source_file {
+        INTEGER source_file_id PK
+        INTEGER branch_set_id FK
+        TEXT    kind "inversion or distributed"
+        TEXT    toshi_id UK "downloaded file"
+        TEXT    nrml_id UK "OpenQuake input file"
+        TEXT    file_name
+    }
+
+    branch_source {
+        INTEGER branch_id PK, FK
+        INTEGER source_file_id PK, FK
+    }
 
     parent_fault {
-        int parent_id PK
-        text name
+        INTEGER parent_fault_id PK
+        INTEGER branch_set_id FK
+        INTEGER nshm_id "ParentID"
+        TEXT    name
     }
-    fault {
-        int fault_id PK
-        int parent_id FK
-        int fault_system
-        int nshm_id
-        real rake
-        int tect_type
+
+    fault_section {
+        INTEGER fault_section_id PK
+        INTEGER branch_set_id FK
+        INTEGER nshm_id "FaultID"
+        INTEGER parent_fault_id FK
+        TEXT    name
+        TEXT    trace "GeoJSON coordinates, JSON"
+        REAL    dip
+        REAL    dip_dir "NULL for HIK"
+        REAL    rake
+        REAL    upper_depth "km"
+        REAL    lower_depth "km"
+        REAL    aseismic_slip_factor
+        REAL    coupling_coeff
     }
-    fault_plane {
-        int plane_id PK
-        int fault_id FK
-        real top_left_lat
-        real top_left_lon
-        real top_right_lat
-        real top_right_lon
-        real bottom_right_lat
-        real bottom_right_lon
-        real bottom_left_lat
-        real bottom_left_lon
-        real top_depth
-        real bottom_depth
-    }
+
     rupture {
-        int rupture_id PK
-        int fault_system
-        int nshm_id
-        real magnitude
-        real area
-        real len
-        real rate
+        INTEGER rupture_id PK
+        INTEGER branch_set_id FK
+        INTEGER nshm_id "Rupture Index"
+        REAL    magnitude
+        REAL    rake
+        REAL    area "m^2"
+        REAL    length "m"
     }
-    rupture_faults {
-        int rupture_fault_id PK
-        int rupture_id FK
-        int fault_id FK
+
+    rupture_section {
+        INTEGER rupture_id PK, FK
+        INTEGER section_order PK
+        INTEGER fault_section_id FK
     }
-    magnitude_frequency_distribution {
-        int entry_id PK
-        int fault_id FK
-        real magnitude
-        real rate
+
+    ds_source {
+        INTEGER ds_source_id PK
+        INTEGER branch_set_id FK
+        TEXT    nshm_id UK "e.g. cru000001"
+        REAL    lon
+        REAL    lat
+        REAL    upper_seismo_depth "km"
+        REAL    lower_seismo_depth "km"
+        TEXT    mag_scale_rel
+        REAL    rupture_aspect_ratio
+    }
+
+    ds_nodal_plane {
+        INTEGER ds_source_id PK, FK
+        REAL    strike PK
+        REAL    dip PK
+        REAL    rake PK
+        REAL    weight
+    }
+
+    ds_hypo_depth {
+        INTEGER ds_source_id PK, FK
+        REAL    depth PK "km"
+        REAL    weight
+    }
+
+    fault_section_slip_rate {
+        INTEGER source_file_id PK, FK
+        INTEGER fault_section_id PK, FK
+        REAL    slip_rate "mm/yr"
+        REAL    slip_rate_std "mm/yr"
+    }
+
+    rupture_rate {
+        INTEGER source_file_id PK, FK
+        INTEGER rupture_id PK, FK
+        REAL    rate "annual, > 0"
+    }
+
+    ds_mfd {
+        INTEGER source_file_id PK, FK
+        INTEGER ds_source_id PK, FK
+        REAL    magnitude PK "bin centre"
+        REAL    rate "annual, > 0"
+    }
+
+    ds_temporal_model {
+        INTEGER source_file_id PK, FK
+        INTEGER ds_source_id PK, FK
+        REAL    alpha "negative binomial dispersion"
+        REAL    mu "negative binomial mean rate"
     }
 ```
 
-- `parent_fault → fault` is one-to-many: a named fault is made of one or more
-  fault sections.
-- `fault → fault_plane` is one-to-many: a fault section's surface is
-  triangulated/paneled into one or more rectangular planes.
-- `fault ↔ rupture` is many-to-many, resolved through `rupture_faults`: a
-  rupture involves multiple faults, and a fault can be part of multiple
-  ruptures.
-- `fault → magnitude_frequency_distribution` is one-to-many: each fault has
-  its own MFD used (via `NSHMDB.most_likely_fault`) to estimate which of its
-  constituent faults a rupture most likely nucleated on.
+*(The `metadata` key-value table is not in the diagram. It holds `nshm_version`, `nshmdb_version`, `built_at` and `ds_gr_bin_width`.)*
 
-`fault_system`, `nshm_id`, and (for ruptures/faults) their pairing under
-`UNIQUE(fault_system, nshm_id)` tie every row back to the original NSHM
-identifiers, so the database can be cross-referenced against the source NSHM
-solution.
+### Key conventions
+
+- **Hazard sources only:** the database stores what OpenQuake uses for the hazard. It does not store other inversion outputs, such as the sub-seismogenic on-fault MFDs or the time-independent rates of the time-dependent branches.
+- **No zero rates:** rate rows with a zero rate are not stored. A rupture with a zero rate in every branch is not stored at all.
+- **Identity:** `nshm_id` is the ID in the NSHM source files (`FaultID`, `ParentID`, `Rupture Index`, DS source `id`), unique per branch set. The integer `*_id` keys are assigned at build time and change on rebuild. Do not reference them outside the database.
+- **Shared geometry:** all branches of a branch set share the fault sections, the ruptures and the DS source geometry. The build asserts this. The slip rates change with the deformation model, so they are per source file.
+- **DS MFDs:** all DS MFDs are stored as incremental bins. The slab truncated Gutenberg-Richter MFDs are converted to bins of width `metadata.ds_gr_bin_width` (0.1), as OpenQuake does.
+- **Temporal model:** DS sources are Poisson unless they have a `ds_temporal_model` row for that source file (negative binomial, crustal only).
+- **HIK and PUY coupling:** the full SRM couples the Hikurangi and Puysegur `s` branches (low with low, mid with mid, high with high). The database keeps them as separate branch sets. Join on the `s` parameter to combine them.
+- **Units:** depths in km, positive down; area in m², length in m; slip rates in mm/yr; rates are annual.
+- **Longitudes** are as in the source files. Some slab sources east of 180° have negative longitudes.
 
 ## Obtain the database
 You likely don't need to obtain your own database, as one is published on Dropbox at `/QuakeCoRE/Public/NSHMDB` with every version release, as `nshmdb-vX.Y.Z.zip` (with a `.sha256` checksum beside it). Each GitHub release's description links to its zip. Download and unzip it, then use `nshmdb.db` with the package:
