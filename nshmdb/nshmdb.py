@@ -289,10 +289,7 @@ class NSHMDB:
         pd.DataFrame
             The result.
         """
-        cursor = self.connection.execute(sql, parameters)
-        return pd.DataFrame(
-            cursor.fetchall(), columns=[column[0] for column in cursor.description]
-        )
+        return pd.read_sql_query(sql, self.connection, params=parameters)
 
     def branches(self, component: str | None = None) -> pd.DataFrame:
         """Return the branches with their weights and branch parameters.
@@ -357,7 +354,8 @@ class NSHMDB:
             If the database has no such rupture.
         """
         row = self.connection.execute(
-            """SELECT rupture.magnitude, rupture.rake, rupture.area, rupture.length
+            """SELECT rupture.rupture_id, rupture.magnitude, rupture.rake, rupture.area,
+                rupture.length
             FROM rupture
             JOIN component USING (component_id)
             WHERE component.name = ? AND rupture.nshm_id = ?""",
@@ -367,14 +365,12 @@ class NSHMDB:
             raise KeyError(f"No {component} rupture with NSHM ID {nshm_id}.")
         sections = self.connection.execute(
             f"""SELECT {_SECTION_COLUMNS}
-            FROM rupture
-            JOIN component USING (component_id)
-            JOIN rupture_section USING (rupture_id)
+            FROM rupture_section
             JOIN fault_section USING (fault_section_id)
             JOIN fault USING (fault_id)
-            WHERE component.name = ? AND rupture.nshm_id = ?
+            WHERE rupture_section.rupture_id = ?
             ORDER BY rupture_section.position""",
-            (component, nshm_id),
+            (row["rupture_id"],),
         )
         return Rupture(
             component,
@@ -573,14 +569,20 @@ class NSHMDB:
             ``magnitude`` (bin centre) and ``rate``.
         """
         return self._frame(
-            """SELECT point_source.nshm_id, mfd_bin.magnitude,
-                SUM(IIF(:branch_id IS NULL, branch.weight, 1) * mfd_bin.rate) AS rate
+            """WITH rate_set_weight AS (
+                -- Branches share point source rate sets: sum their weights once.
+                SELECT point_source_rate_set_id,
+                    SUM(IIF(:branch_id IS NULL, weight, 1)) AS weight
+                FROM branch
+                WHERE :branch_id IS NULL OR branch_id = :branch_id
+                GROUP BY point_source_rate_set_id)
+            SELECT point_source.nshm_id, mfd_bin.magnitude,
+                SUM(rate_set_weight.weight * mfd_bin.rate) AS rate
             FROM point_source
             JOIN component USING (component_id)
             JOIN mfd_bin USING (point_source_id)
-            JOIN branch USING (point_source_rate_set_id)
+            JOIN rate_set_weight USING (point_source_rate_set_id)
             WHERE component.name = :component
-              AND (:branch_id IS NULL OR branch.branch_id = :branch_id)
               AND (:nshm_id IS NULL OR point_source.nshm_id = :nshm_id)
             GROUP BY point_source.point_source_id, mfd_bin.magnitude
             ORDER BY point_source.nshm_id, mfd_bin.magnitude""",

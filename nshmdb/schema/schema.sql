@@ -182,9 +182,12 @@ JOIN branch USING (fault_rate_set_id)
 GROUP BY rupture_rate.rupture_id;
 
 CREATE VIEW mean_mfd_bin AS
-SELECT mfd_bin.point_source_id, mfd_bin.magnitude, SUM(branch.weight * mfd_bin.rate) AS rate
+SELECT mfd_bin.point_source_id, mfd_bin.magnitude, SUM(rate_set_weight.weight * mfd_bin.rate) AS rate
 FROM mfd_bin
-JOIN branch USING (point_source_rate_set_id)
+JOIN (
+    -- Branches share point source rate sets: sum their weights once.
+    SELECT point_source_rate_set_id, SUM(weight) AS weight FROM branch GROUP BY point_source_rate_set_id
+) AS rate_set_weight USING (point_source_rate_set_id)
 GROUP BY mfd_bin.point_source_id, mfd_bin.magnitude;
 
 -- One row per logic tree path. The weight uses the hikurangi weight, not the puysegur weight.
