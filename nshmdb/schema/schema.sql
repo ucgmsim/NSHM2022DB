@@ -1,15 +1,7 @@
--- NSHM 2022 seismicity rate model (SRM), all logic tree branches.
--- See docs/source_model.md for the meaning of each table and how the NSHM files map to it.
---
--- Layout:
---   1. Logic tree: branch_set, branch, branch_parameter, source_file, branch_source.
---   2. Geometry (stored once per branch set, the same in all branches):
---      parent_fault, fault_section, rupture, rupture_section, ds_source, ds_nodal_plane, ds_hypo_depth.
---   3. Branch values (one row per source file, join to branches through branch_source):
---      fault_section_slip_rate, rupture_rate, ds_mfd, ds_temporal_model.
--- Only hazard sources are stored. Rates are annual rates. Rows with a zero rate are not stored,
--- and a rupture with a zero rate in every branch is not stored at all.
--- Depths are in km, positive down. Lengths and areas are in m and m^2, as in the OpenSHA files.
+-- NSHM 2022 source model, all logic tree branches.
+-- wiki/Terminology.md defines the terms, wiki/Structure.md the structure and wiki/Schema.md the tables.
+-- Units: depths, lengths and areas in km and km^2. Angles in degrees. Slip rates in mm/yr. Rates in 1/yr.
+-- A rate of zero is not stored: a missing rate row means a rate of zero.
 
 CREATE TABLE metadata (
     key TEXT PRIMARY KEY,
@@ -18,168 +10,170 @@ CREATE TABLE metadata (
 
 -- 1. Logic tree
 
--- One SRM component: CRU, HIK, PUY or SLAB.
-CREATE TABLE branch_set (
-    branch_set_id INTEGER PRIMARY KEY,
-    short_name TEXT NOT NULL UNIQUE,
-    long_name TEXT NOT NULL,
-    tectonic_region TEXT NOT NULL,
-    rupture_set_toshi_id TEXT -- NULL for SLAB, which has no inversion
+CREATE TABLE component (
+    component_id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE, -- crustal, hikurangi, puysegur or slab
+    tectonic_region_type TEXT NOT NULL,
+    rupture_set_toshi_id TEXT -- NULL for slab
 );
 
+CREATE TABLE deformation_model (
+    deformation_model_id INTEGER PRIMARY KEY,
+    component_id INTEGER NOT NULL REFERENCES component,
+    nshm_id TEXT NOT NULL, -- the OpenSHA deformation model that the inversion used
+    name TEXT NOT NULL, -- the name in the NSHM branch tag; not unique (hikurangi)
+    UNIQUE (component_id, nshm_id)
+);
+
+CREATE TABLE fault_rate_set (
+    fault_rate_set_id INTEGER PRIMARY KEY,
+    component_id INTEGER NOT NULL REFERENCES component,
+    toshi_id TEXT NOT NULL UNIQUE -- the inversion solution
+);
+
+CREATE TABLE point_source_rate_set (
+    point_source_rate_set_id INTEGER PRIMARY KEY,
+    component_id INTEGER NOT NULL REFERENCES component,
+    toshi_id TEXT NOT NULL UNIQUE -- the NRML file
+);
+
+-- The branch parameters are columns. A parameter that does not apply to the component is NULL.
 CREATE TABLE branch (
     branch_id INTEGER PRIMARY KEY,
-    branch_set_id INTEGER NOT NULL REFERENCES branch_set,
-    tag TEXT NOT NULL,
-    weight REAL NOT NULL,
-    UNIQUE (branch_set_id, tag)
+    component_id INTEGER NOT NULL REFERENCES component,
+    weight REAL NOT NULL CHECK (weight > 0),
+    deformation_model_id INTEGER REFERENCES deformation_model,
+    fault_rate_set_id INTEGER UNIQUE REFERENCES fault_rate_set,
+    point_source_rate_set_id INTEGER NOT NULL REFERENCES point_source_rate_set,
+    time_dependent INTEGER CHECK (time_dependent IN (0, 1)),
+    b_value REAL,
+    m5_rate REAL,
+    scaling_constant REAL,
+    rate_scaling REAL,
+    slab_rate_model TEXT,
+    slab_depth_surfaces INTEGER,
+    nshm_tag TEXT NOT NULL,
+    UNIQUE (component_id, nshm_tag)
 );
 
--- The branch tag parsed into parameters, e.g. dm = geodetic, b = 0.823, N = 2.7.
-CREATE TABLE branch_parameter (
-    branch_id INTEGER NOT NULL REFERENCES branch,
-    name TEXT NOT NULL,
-    value TEXT NOT NULL,
-    PRIMARY KEY (branch_id, name)
-) WITHOUT ROWID;
-
--- One downloaded file: an inversion solution or a distributed seismicity (DS) NRML file.
-CREATE TABLE source_file (
-    source_file_id INTEGER PRIMARY KEY,
-    branch_set_id INTEGER NOT NULL REFERENCES branch_set,
-    kind TEXT NOT NULL CHECK (kind IN ('inversion', 'distributed')),
-    toshi_id TEXT NOT NULL UNIQUE, -- the downloaded file: inversion_id or the DS nrml_id
-    nrml_id TEXT NOT NULL UNIQUE, -- the OpenQuake input file
-    file_name TEXT NOT NULL
+-- A hikurangi branch and the puysegur branch with the same rate_scaling rank.
+-- A logic tree path uses the weight of the primary branch only.
+CREATE TABLE coupled_branch (
+    primary_branch_id INTEGER PRIMARY KEY REFERENCES branch,
+    secondary_branch_id INTEGER NOT NULL REFERENCES branch
 );
 
--- A source file can belong to several branches (DS files are shared).
-CREATE TABLE branch_source (
-    branch_id INTEGER NOT NULL REFERENCES branch,
-    source_file_id INTEGER NOT NULL REFERENCES source_file,
-    PRIMARY KEY (branch_id, source_file_id)
-) WITHOUT ROWID;
+-- 2. Fault source geometry
 
--- 2a. Inversion fault model (IFM) geometry
-
-CREATE TABLE parent_fault (
-    parent_fault_id INTEGER PRIMARY KEY,
-    branch_set_id INTEGER NOT NULL REFERENCES branch_set,
+CREATE TABLE fault (
+    fault_id INTEGER PRIMARY KEY,
+    component_id INTEGER NOT NULL REFERENCES component,
     nshm_id INTEGER NOT NULL, -- ParentID
     name TEXT NOT NULL,
-    UNIQUE (branch_set_id, nshm_id)
+    UNIQUE (component_id, nshm_id)
 );
 
--- One fault section as in fault_sections.geojson. Planes are built from it on read.
 CREATE TABLE fault_section (
     fault_section_id INTEGER PRIMARY KEY,
-    branch_set_id INTEGER NOT NULL REFERENCES branch_set,
-    nshm_id INTEGER NOT NULL, -- FaultID, the index used in indices.csv and the MFD files
-    parent_fault_id INTEGER NOT NULL REFERENCES parent_fault,
+    fault_id INTEGER NOT NULL REFERENCES fault,
+    nshm_id INTEGER NOT NULL, -- FaultID, unique in a component (checked by the build)
     name TEXT NOT NULL,
-    trace TEXT NOT NULL, -- GeoJSON LineString coordinates [[lon, lat(, depth)], ...] as in the file
+    trace TEXT NOT NULL, -- JSON list of points as in the NSHM file: [lon, lat] or [lon, lat, depth]
     dip REAL NOT NULL,
-    dip_dir REAL, -- NULL where the file has none (Hikurangi)
+    dip_direction REAL, -- NULL where the NSHM file has none (hikurangi)
     rake REAL NOT NULL,
     upper_depth REAL NOT NULL,
     lower_depth REAL NOT NULL,
     aseismic_slip_factor REAL NOT NULL,
-    coupling_coeff REAL NOT NULL,
-    UNIQUE (branch_set_id, nshm_id)
+    coupling_coefficient REAL NOT NULL
 );
 
--- Only the ruptures with a non-zero rate in at least one branch.
 CREATE TABLE rupture (
     rupture_id INTEGER PRIMARY KEY,
-    branch_set_id INTEGER NOT NULL REFERENCES branch_set,
+    component_id INTEGER NOT NULL REFERENCES component,
     nshm_id INTEGER NOT NULL, -- Rupture Index
     magnitude REAL NOT NULL,
     rake REAL NOT NULL,
     area REAL NOT NULL,
     length REAL NOT NULL,
-    UNIQUE (branch_set_id, nshm_id)
+    UNIQUE (component_id, nshm_id)
 );
 
--- The sections of a rupture, in the order of indices.csv.
 CREATE TABLE rupture_section (
     rupture_id INTEGER NOT NULL REFERENCES rupture,
-    section_order INTEGER NOT NULL,
+    position INTEGER NOT NULL, -- the order in the NSHM file, from 0
     fault_section_id INTEGER NOT NULL REFERENCES fault_section,
-    PRIMARY KEY (rupture_id, section_order)
+    PRIMARY KEY (rupture_id, position)
 ) WITHOUT ROWID;
 
--- 2b. Distributed seismicity model (DSM) geometry
+-- 3. Point source geometry
 
--- One OpenQuake pointSource: one location and one magnitude range.
-CREATE TABLE ds_source (
-    ds_source_id INTEGER PRIMARY KEY,
-    branch_set_id INTEGER NOT NULL REFERENCES branch_set,
-    nshm_id TEXT NOT NULL UNIQUE, -- e.g. cru000001
-    lon REAL NOT NULL, -- as in the file: slab sources east of 180 have lon < 0
+CREATE TABLE point_source (
+    point_source_id INTEGER PRIMARY KEY,
+    component_id INTEGER NOT NULL REFERENCES component,
+    nshm_id TEXT NOT NULL, -- e.g. cru000001
+    lon REAL NOT NULL, -- as in the file: some slab point sources east of 180 have lon < 0
     lat REAL NOT NULL,
-    upper_seismo_depth REAL NOT NULL,
-    lower_seismo_depth REAL NOT NULL,
-    mag_scale_rel TEXT NOT NULL, -- e.g. PointMSR, CScalingMSR.C=4.2
-    rupture_aspect_ratio REAL NOT NULL
+    upper_seismogenic_depth REAL NOT NULL,
+    lower_seismogenic_depth REAL NOT NULL,
+    magnitude_scaling_relation TEXT NOT NULL,
+    rupture_aspect_ratio REAL NOT NULL,
+    UNIQUE (component_id, nshm_id)
 );
 
-CREATE TABLE ds_nodal_plane (
-    ds_source_id INTEGER NOT NULL REFERENCES ds_source,
+CREATE TABLE nodal_plane (
+    point_source_id INTEGER NOT NULL REFERENCES point_source,
     strike REAL NOT NULL,
     dip REAL NOT NULL,
     rake REAL NOT NULL,
     weight REAL NOT NULL,
-    PRIMARY KEY (ds_source_id, strike, dip, rake)
+    PRIMARY KEY (point_source_id, strike, dip, rake)
 ) WITHOUT ROWID;
 
-CREATE TABLE ds_hypo_depth (
-    ds_source_id INTEGER NOT NULL REFERENCES ds_source,
+CREATE TABLE hypocentre_depth (
+    point_source_id INTEGER NOT NULL REFERENCES point_source,
     depth REAL NOT NULL,
     weight REAL NOT NULL,
-    PRIMARY KEY (ds_source_id, depth)
+    PRIMARY KEY (point_source_id, depth)
 ) WITHOUT ROWID;
 
--- 3. Values per source file
+-- 4. Rates
 
--- SlipRate and SlipRateStdDev (mm/yr) change with the deformation model, so they are per file.
-CREATE TABLE fault_section_slip_rate (
+CREATE TABLE slip_rate (
+    deformation_model_id INTEGER NOT NULL REFERENCES deformation_model,
     fault_section_id INTEGER NOT NULL REFERENCES fault_section,
-    source_file_id INTEGER NOT NULL REFERENCES source_file,
     slip_rate REAL NOT NULL,
     slip_rate_std REAL NOT NULL,
-    PRIMARY KEY (source_file_id, fault_section_id)
+    PRIMARY KEY (deformation_model_id, fault_section_id)
 ) WITHOUT ROWID;
 
 CREATE TABLE rupture_rate (
+    fault_rate_set_id INTEGER NOT NULL REFERENCES fault_rate_set,
     rupture_id INTEGER NOT NULL REFERENCES rupture,
-    source_file_id INTEGER NOT NULL REFERENCES source_file,
-    rate REAL NOT NULL,
-    PRIMARY KEY (source_file_id, rupture_id)
+    rate REAL NOT NULL CHECK (rate > 0),
+    PRIMARY KEY (fault_rate_set_id, rupture_id)
 ) WITHOUT ROWID;
 
--- Incremental MFD of a DS source. magnitude is the bin centre.
--- Truncated GR MFDs (slab) are converted to bins of width metadata.ds_gr_bin_width, as OpenQuake does.
-CREATE TABLE ds_mfd (
-    ds_source_id INTEGER NOT NULL REFERENCES ds_source,
-    source_file_id INTEGER NOT NULL REFERENCES source_file,
+-- magnitude is the bin centre. Gutenberg-Richter MFDs are converted to bins of width metadata.mfd_bin_width.
+CREATE TABLE mfd_bin (
+    point_source_rate_set_id INTEGER NOT NULL REFERENCES point_source_rate_set,
+    point_source_id INTEGER NOT NULL REFERENCES point_source,
     magnitude REAL NOT NULL,
-    rate REAL NOT NULL,
-    PRIMARY KEY (source_file_id, ds_source_id, magnitude)
+    rate REAL NOT NULL CHECK (rate > 0),
+    PRIMARY KEY (point_source_rate_set_id, point_source_id, magnitude)
 ) WITHOUT ROWID;
 
--- Negative binomial temporal occurrence model (OpenQuake NegativeBinomialTOM).
--- Only for the DS sources that have one in a file; all other sources are Poisson.
-CREATE TABLE ds_temporal_model (
-    ds_source_id INTEGER NOT NULL REFERENCES ds_source,
-    source_file_id INTEGER NOT NULL REFERENCES source_file,
-    alpha REAL NOT NULL,
-    mu REAL NOT NULL,
-    PRIMARY KEY (source_file_id, ds_source_id)
+-- A point source without a row is Poisson in that rate set.
+CREATE TABLE negative_binomial_occurrence (
+    point_source_rate_set_id INTEGER NOT NULL REFERENCES point_source_rate_set,
+    point_source_id INTEGER NOT NULL REFERENCES point_source,
+    dispersion REAL NOT NULL,
+    mean_rate REAL NOT NULL,
+    PRIMARY KEY (point_source_rate_set_id, point_source_id)
 ) WITHOUT ROWID;
 
--- Lookups that the primary keys do not cover.
-CREATE INDEX fault_section_parent_index ON fault_section (parent_fault_id);
-CREATE INDEX rupture_section_section_index ON rupture_section (fault_section_id);
+CREATE INDEX fault_section_fault_index ON fault_section (fault_id);
+CREATE INDEX rupture_section_fault_section_index ON rupture_section (fault_section_id);
 CREATE INDEX rupture_rate_rupture_index ON rupture_rate (rupture_id);
-CREATE INDEX ds_mfd_source_index ON ds_mfd (ds_source_id);
-CREATE INDEX ds_source_location_index ON ds_source (lat, lon);
+CREATE INDEX mfd_bin_point_source_index ON mfd_bin (point_source_id);
+CREATE INDEX point_source_location_index ON point_source (lat, lon);

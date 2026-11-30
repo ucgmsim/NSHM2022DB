@@ -5,18 +5,15 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "nshmdb"
 authors = [{name="ucgmsim"}]
-description = "A library for working with 2022 NSHM fault geometry"
+description = "A database of the NZ NSHM 2022 source model, with all logic tree branches"
 readme = "README.md"
 requires-python = ">=3.11"
 dynamic = ["version"]
 dependencies = [
     "numpy>=1.26.0",
     "pandas>=2.1.1",
-    "pyproj>=3.6.1",
     "qcore-utils[cli]>=2026.8.2",
     "requests>=2.32.0",
-    "shapely>=2.0.2",
-    "source-modelling>=2025.12.1",
     "typer>=0.15.4",
 ]
 
@@ -27,7 +24,6 @@ test = [
   "coverage[toml]",
 ]
 types = [
-  "types-shapely",
   "pandas-stubs",
   "ty",
 ]
@@ -88,7 +84,6 @@ known-first-party = [
 
 [tool.coverage.run]
 omit = [
-     "nshmdb/api.py",
      "nshmdb/scripts/nshm_db_generator.py"
 ]
 
