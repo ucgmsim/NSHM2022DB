@@ -107,7 +107,7 @@ The coupling by rank and the 324 paths are from DiCaprio et al. (2024, p. 126) a
 
 The rule is necessary: with coupling, the 9 hikurangi-puysegur pairs must have weights that sum to 1. The product of the two weights sums to about 0.38. The hikurangi weight alone sums to 1 and keeps the hikurangi weights unchanged.
 
-The database does not store paths. A user builds them from the branches and the coupling rule.
+The database does not store paths. The view `logic_tree_path` builds them from the branches and the coupling rule.
 
 ## 4. Fault sources
 

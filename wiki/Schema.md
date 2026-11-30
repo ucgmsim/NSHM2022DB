@@ -20,7 +20,7 @@ Sixteen tables in four groups:
 3. **Point source geometry:** `point_source`, `nodal_plane`, `hypocentre_depth`.
 4. **Rates:** `slip_rate`, `rupture_rate`, `mfd_bin`, `negative_binomial_occurrence`.
 
-A `metadata` key-value table holds the build information. It is not in the diagrams.
+A `metadata` key-value table holds the build information. Three views give the weighted mean rates and the logic tree paths (section 8). The metadata table and the views are not in the diagrams.
 
 ```mermaid
 erDiagram
@@ -361,7 +361,17 @@ erDiagram
 | `built_at` | The build time, ISO 8601, UTC. |
 | `mfd_bin_width` | The bin width for converted Gutenberg-Richter MFDs (0.1). |
 
-## 8. Indexes
+## 8. Views
+
+| View | Columns | Content |
+|---|---|---|
+| `mean_rupture_rate` | `rupture_id`, `rate` | The weighted mean rate of each rupture over the branches of its component: the sum of `branch.weight` × `rate`. A missing rate counts as zero. |
+| `mean_mfd_bin` | `point_source_id`, `magnitude`, `rate` | The weighted mean MFD of each point source, in the same way. |
+| `logic_tree_path` | `crustal_branch_id`, `hikurangi_branch_id`, `puysegur_branch_id`, `slab_branch_id`, `weight` | One row per logic tree path (324 rows). The weight is the product of the crustal, hikurangi and slab branch weights. |
+
+SQLite computes a view when you query it. A query on all crustal point sources of `mean_mfd_bin` takes about 2 s. Filter on `point_source_id` with a constant value to read one point source quickly.
+
+## 9. Indexes
 
 The primary keys cover the lookups by rate set. These indexes cover the other lookups:
 
@@ -376,7 +386,7 @@ The primary keys cover the lookups by rate set. These indexes cover the other lo
 
 `fault_section` has no `component_id`, so the build checks the uniqueness of its `nshm_id` in a component.
 
-## 9. Example queries
+## 10. Example queries
 
 The rupture rates of one branch:
 
@@ -391,13 +401,11 @@ WHERE b.branch_id = :branch_id;
 The weighted mean rate of each crustal rupture:
 
 ```sql
-SELECT r.nshm_id, r.magnitude, SUM(b.weight * rr.rate) AS mean_rate
-FROM branch b
+SELECT r.nshm_id, r.magnitude, m.rate
+FROM rupture r
 JOIN component c USING (component_id)
-JOIN rupture_rate rr USING (fault_rate_set_id)
-JOIN rupture r USING (rupture_id)
-WHERE c.name = 'crustal'
-GROUP BY r.rupture_id;
+JOIN mean_rupture_rate m USING (rupture_id)
+WHERE c.name = 'crustal';
 ```
 
 The MFD of each point source in the crustal branches with `b_value` 0.959:
@@ -414,20 +422,10 @@ WHERE c.name = 'crustal' AND b.b_value = 0.959;
 All 324 logic tree paths with their weights:
 
 ```sql
-SELECT cru.branch_id AS crustal_branch_id,
-       cb.primary_branch_id AS hikurangi_branch_id,
-       cb.secondary_branch_id AS puysegur_branch_id,
-       slab.branch_id AS slab_branch_id,
-       cru.weight * hik.weight * slab.weight AS weight
-FROM branch cru
-JOIN component ccru ON ccru.component_id = cru.component_id AND ccru.name = 'crustal'
-CROSS JOIN coupled_branch cb
-JOIN branch hik ON hik.branch_id = cb.primary_branch_id
-CROSS JOIN branch slab
-JOIN component cslab ON cslab.component_id = slab.component_id AND cslab.name = 'slab';
+SELECT * FROM logic_tree_path;
 ```
 
-## 10. Size
+## 11. Size
 
 The counts of the NSHM v1.0.4 database. The database file is about 140 MB.
 

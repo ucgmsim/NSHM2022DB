@@ -44,7 +44,10 @@ def inversion_zip(
             "type": "Feature",
             "geometry": {
                 "type": "LineString",
-                "coordinates": [[172.0 + i, -43.0], [172.5 + i, -43.5]],
+                "coordinates": [
+                    [172.0 + 0.5 * i, -43.0 - 0.5 * i],
+                    [172.5 + 0.5 * i, -43.5 - 0.5 * i],
+                ],
             },
             "properties": {
                 "FaultID": i,

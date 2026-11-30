@@ -7,13 +7,14 @@ The [wiki](https://github.com/ucgmsim/NSHM2022DB/wiki) has the documentation:
 - [Terminology](https://github.com/ucgmsim/NSHM2022DB/wiki/Terminology): the terms that the database, the code and the docs use, and the NSHM names that they replace.
 - [Structure](https://github.com/ucgmsim/NSHM2022DB/wiki/Structure): how the parts of the source model link together.
 - [Schema](https://github.com/ucgmsim/NSHM2022DB/wiki/Schema): the tables, with example queries.
+- [Read API](https://github.com/ucgmsim/NSHM2022DB/wiki/Read-API): how to read the database from Python.
 - [Source Model](https://github.com/ucgmsim/NSHM2022DB/wiki/Source-Model): background on the NSHM 2022 source model, the source files and how they map to the tables.
 
 The DDL is in [`nshmdb/schema/schema.sql`](nshmdb/schema/schema.sql).
 
 ## Schema
 
-Sixteen tables in four groups, and a `metadata` table:
+Sixteen tables in four groups, a `metadata` table and three views:
 
 1. **Logic tree:** `component`, `branch`, `coupled_branch`, `deformation_model`, `fault_rate_set`, `point_source_rate_set`.
 2. **Fault source geometry:** `fault`, `fault_section`, `rupture`, `rupture_section`.
@@ -177,25 +178,30 @@ erDiagram
     }
 ```
 
-*(The `metadata` key-value table is not in the diagram. It holds `nshm_version`, `nshmdb_version`, `built_at` and `mfd_bin_width`.)*
+*(The `metadata` key-value table is not in the diagram. It holds `nshm_version`, `nshmdb_version`, `built_at` and `mfd_bin_width`. The views `mean_rupture_rate`, `mean_mfd_bin` and `logic_tree_path` are not in the diagram either. They give the weighted mean rates and the logic tree paths.)*
 
 ### Key conventions
 
 - **Rates:** all rates are annual rates. A rate of zero is not stored, so a missing rate row means a rate of zero. A rupture with a zero rate in every branch is not stored.
 - **Identity:** `nshm_id` is the ID in the NSHM files, unique in a component. The integer `<table>_id` keys change on rebuild. Do not use them outside the database.
-- **Logic tree paths:** a path takes one branch from each component, which gives 324 paths. `coupled_branch` pairs each hikurangi branch with its puysegur branch. The path weight uses the hikurangi weight only. The [Schema](https://github.com/ucgmsim/NSHM2022DB/wiki/Schema) page has the query that lists the paths.
+- **Logic tree paths:** a path takes one branch from each component, which gives 324 paths. `coupled_branch` pairs each hikurangi branch with its puysegur branch. The path weight uses the hikurangi weight only. The view `logic_tree_path` lists the paths.
 - **Units:** depths, lengths and areas in km and km². Angles in degrees. Slip rates in mm/yr.
 - **Longitudes** are as in the source files. Some slab point sources east of 180° have negative longitudes.
 
 ## Obtain the database
 
-A database is published on Dropbox at `/QuakeCoRE/Public/NSHMDB` with every version release, as `nshmdb-vX.Y.Z.zip`, with a `.sha256` checksum beside it. Each GitHub release description links to its zip. Download and unzip it, then open `nshmdb.db` with any SQLite client:
+A database is published on Dropbox at `/QuakeCoRE/Public/NSHMDB` with every version release, as `nshmdb-vX.Y.Z.zip`, with a `.sha256` checksum beside it. Each GitHub release description links to its zip. Download and unzip it. Open `nshmdb.db` with any SQLite client, or with the read API of this package:
 
 ```python
-import sqlite3
+from nshmdb.nshmdb import NSHMDB
 
-db = sqlite3.connect("nshmdb.db")
+with NSHMDB("nshmdb.db") as db:
+    rupture = db.rupture("crustal", 71072)
+    faults = rupture.faults  # dict of fault name to source_modelling Fault
+    large = db.ruptures("crustal", min_magnitude=7.5)  # weighted mean rates
 ```
+
+The [Read API](https://github.com/ucgmsim/NSHM2022DB/wiki/Read-API) page lists the methods.
 
 ## Build your own database
 

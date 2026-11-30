@@ -172,6 +172,35 @@ CREATE TABLE negative_binomial_occurrence (
     PRIMARY KEY (point_source_rate_set_id, point_source_id)
 ) WITHOUT ROWID;
 
+-- 5. Views
+
+-- The weighted mean over the branches of the component. A missing rate counts as zero.
+CREATE VIEW mean_rupture_rate AS
+SELECT rupture_rate.rupture_id, SUM(branch.weight * rupture_rate.rate) AS rate
+FROM rupture_rate
+JOIN branch USING (fault_rate_set_id)
+GROUP BY rupture_rate.rupture_id;
+
+CREATE VIEW mean_mfd_bin AS
+SELECT mfd_bin.point_source_id, mfd_bin.magnitude, SUM(branch.weight * mfd_bin.rate) AS rate
+FROM mfd_bin
+JOIN branch USING (point_source_rate_set_id)
+GROUP BY mfd_bin.point_source_id, mfd_bin.magnitude;
+
+-- One row per logic tree path. The weight uses the hikurangi weight, not the puysegur weight.
+CREATE VIEW logic_tree_path AS
+SELECT crustal.branch_id AS crustal_branch_id,
+       coupled_branch.primary_branch_id AS hikurangi_branch_id,
+       coupled_branch.secondary_branch_id AS puysegur_branch_id,
+       slab.branch_id AS slab_branch_id,
+       crustal.weight * hikurangi.weight * slab.weight AS weight
+FROM branch AS crustal
+CROSS JOIN coupled_branch
+JOIN branch AS hikurangi ON hikurangi.branch_id = coupled_branch.primary_branch_id
+CROSS JOIN branch AS slab
+WHERE crustal.component_id = (SELECT component_id FROM component WHERE name = 'crustal')
+  AND slab.component_id = (SELECT component_id FROM component WHERE name = 'slab');
+
 CREATE INDEX fault_section_fault_index ON fault_section (fault_id);
 CREATE INDEX rupture_section_fault_section_index ON rupture_section (fault_section_id);
 CREATE INDEX rupture_rate_rupture_index ON rupture_rate (rupture_id);
