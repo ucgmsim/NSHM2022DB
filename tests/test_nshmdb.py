@@ -90,9 +90,9 @@ def test_branches_crustal(nshm: NSHMDB) -> None:
         ]
     ) == ["GEOD", "GEOD", "GEOL"]
     assert list(crustal["time_dependent"].loc[[CRU_TAG, CRU_TAG_TD]]) == [0, 1]
-    assert crustal.loc[
-        CRU_TAG, ["b_value", "m5_rate", "scaling_constant", "rate_scaling"]
-    ].tolist() == [
+    assert list(
+        crustal.loc[CRU_TAG][["b_value", "m5_rate", "scaling_constant", "rate_scaling"]]
+    ) == [
         0.823,
         2.7,
         4.2,
@@ -357,9 +357,12 @@ def test_point_sources(nshm: NSHMDB) -> None:
 # mfds
 
 
-def mfd_dict(frame: pd.DataFrame) -> dict[tuple[str, float], float]:
+def mfd_dict(frame: pd.DataFrame) -> dict:
     return {
-        (row.nshm_id, round(row.magnitude, 6)): row.rate for row in frame.itertuples()
+        (nshm_id, magnitude): rate
+        for nshm_id, magnitude, rate in zip(
+            frame["nshm_id"], frame["magnitude"].round(6), frame["rate"], strict=True
+        )
     }
 
 

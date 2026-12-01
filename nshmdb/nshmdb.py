@@ -102,7 +102,13 @@ class FaultSection:
 
     @property
     def planes(self) -> list[Plane]:
-        """list[Plane]: One plane for each segment of the trace."""
+        """Return one plane for each segment of the trace.
+
+        Returns
+        -------
+        list[Plane]
+            The planes, in trace order.
+        """
         trace = coordinates.wgs_depth_to_nztm(self.trace[:, ::-1])
         return [
             Plane.from_nztm_trace(
@@ -148,7 +154,7 @@ class Rupture:
 
     @property
     def faults(self) -> dict[str, Fault]:
-        """dict[str, Fault]: The geometry of the rupture, by fault name.
+        """Return the geometry of the rupture, by fault name.
 
         Crustal: the fault sections of one fault form one `Fault`, with the
         fault name as the key. Some ruptures skip fault sections of a fault.
@@ -156,6 +162,11 @@ class Rupture:
         ``"<fault name> (<n>)"``. Subduction: the fault sections do not
         connect in a line, so each one is a `Fault`, with the key
         ``"<fault name>: <fault section name>"``.
+
+        Returns
+        -------
+        dict[str, Fault]
+            The faults of the rupture, by fault name.
         """
         if self.component != "crustal":
             return {
@@ -225,7 +236,13 @@ class PointSource:
 
 
 class NSHMDB:
-    """A read-only connection to an NSHM database."""
+    """A read-only connection to an NSHM database.
+
+    Parameters
+    ----------
+    db_path : Path or str
+        The database file.
+    """
 
     def __init__(self, db_path: Path | str) -> None:
         """Open the database.
@@ -274,14 +291,14 @@ class NSHMDB:
         """Close the connection."""
         self.connection.close()
 
-    def _frame(self, sql: str, **parameters: object) -> pd.DataFrame:
+    def _frame(self, sql: str, **parameters: str | float | None) -> pd.DataFrame:
         """Run a query and return the result as a DataFrame.
 
         Parameters
         ----------
         sql : str
             The query, with named parameters.
-        **parameters : object
+        **parameters : str, float or None
             The parameter values.
 
         Returns
@@ -289,7 +306,8 @@ class NSHMDB:
         pd.DataFrame
             The result.
         """
-        return pd.read_sql_query(sql, self.connection, params=parameters)
+        # pandas-stubs leave out None, but sqlite3 binds it as NULL.
+        return pd.read_sql_query(sql, self.connection, params=parameters)  # ty: ignore[invalid-argument-type]
 
     def branches(self, component: str | None = None) -> pd.DataFrame:
         """Return the branches with their weights and branch parameters.

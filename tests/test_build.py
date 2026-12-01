@@ -129,7 +129,9 @@ def branch(
     nrml_id: str,
     rupture_set_id: str | None,
 ) -> dict:
-    sources = [{"__typename": "BranchDistributedSource", "nrml_id": nrml_id}]
+    sources: list[dict] = [
+        {"__typename": "BranchDistributedSource", "nrml_id": nrml_id}
+    ]
     if inversion_id:
         sources.append(
             {
@@ -488,3 +490,84 @@ def test_deformation_model_from_file(db: sqlite3.Connection) -> None:
         ("HIK_B", 3),
     ]
     assert len({name for _, name, _ in rows}) == 1
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        (point_source("p1", "<otherMFD/>"), "has no known MFD"),
+        (
+            point_source("p1", INCREMENTAL.format("1e-3"), ' tom="PoissonTOM"'),
+            "unknown occurrence model PoissonTOM",
+        ),
+    ],
+)
+def test_read_point_sources_unknown(source: str, message: str) -> None:
+    with zipfile.ZipFile(io.BytesIO(nrml_zip(source))) as archive:
+        nrml = archive.read("source_model.xml")
+    with pytest.raises(ValueError, match=message):
+        list(build.read_point_sources(nrml))
+
+
+def test_weights_must_sum_to_one(run_build: Callable) -> None:
+    sets = [crustal_set()]
+    sets[0]["branches"][0]["weight"] = 0.6
+    with pytest.raises(ValueError, match="do not sum to 1"):
+        run_build(files(), sets)
+
+
+def test_download_uses_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+
+    def response(**fields: object) -> object:
+        return type("Response", (), {"raise_for_status": lambda self: None, **fields})()
+
+    def post(url: str, **kwargs: object) -> object:
+        calls.append(kwargs)
+        return response(json=lambda self: {"data": {"node": {"file_url": "u"}}})
+
+    monkeypatch.setattr(build.requests, "post", post)
+    monkeypatch.setattr(
+        build.requests, "get", lambda url, timeout: response(content=b"zip")
+    )
+    assert build._download("key", "File:1", tmp_path) == b"zip"
+    assert build._download("key", "File:1", tmp_path) == b"zip"
+    assert len(calls) == 1
+    assert calls[0]["headers"] == {"X-API-KEY": "key"}
+
+
+def test_graphql_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        build.requests,
+        "post",
+        lambda url, **kwargs: type(
+            "Response",
+            (),
+            {
+                "raise_for_status": lambda self: None,
+                "json": lambda self: {"errors": ["bad"]},
+            },
+        )(),
+    )
+    with pytest.raises(RuntimeError, match="Weka API error"):
+        build._graphql("key", "query")
+
+
+def test_build_fetches_logic_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file_map = files()
+    monkeypatch.setattr(
+        build,
+        "_graphql",
+        lambda api_key, query, **variables: {
+            "get_model": {"source_logic_tree": {"branch_sets": branch_sets()}}
+        },
+    )
+    monkeypatch.setattr(
+        build, "_download", lambda api_key, toshi_id, cache_dir: file_map[toshi_id]
+    )
+    db_path = tmp_path / "nshm.db"
+    build.build("key", "1.0.4", db_path)
+    with pytest.raises(FileExistsError):
+        build.build("key", "1.0.4", db_path)

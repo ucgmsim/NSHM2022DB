@@ -234,40 +234,42 @@ def read_point_sources(
         If a point source has an MFD or occurrence model that is not known.
     """
     for source in ElementTree.fromstring(nrml).iter(f"{NRML}pointSource"):
-        nshm_id = source.get("id")
-        point = source.find(f"{NRML}pointGeometry")
-        lon, lat = map(float, point.find(f".//{GML}pos").text.split())
+        nshm_id = source.attrib["id"]
+        lon, lat = map(float, source.findtext(f".//{GML}pos", "").split())
         geometry = (
             lon,
             lat,
-            float(point.find(f"{NRML}upperSeismoDepth").text),
-            float(point.find(f"{NRML}lowerSeismoDepth").text),
-            source.find(f"{NRML}magScaleRel").text.strip(),
-            float(source.find(f"{NRML}ruptAspectRatio").text),
+            float(source.findtext(f"{NRML}pointGeometry/{NRML}upperSeismoDepth", "")),
+            float(source.findtext(f"{NRML}pointGeometry/{NRML}lowerSeismoDepth", "")),
+            source.findtext(f"{NRML}magScaleRel", "").strip(),
+            float(source.findtext(f"{NRML}ruptAspectRatio", "")),
             tuple(
                 (
-                    float(p.get("strike")),
-                    float(p.get("dip")),
-                    float(p.get("rake")),
-                    float(p.get("probability")),
+                    float(p.attrib["strike"]),
+                    float(p.attrib["dip"]),
+                    float(p.attrib["rake"]),
+                    float(p.attrib["probability"]),
                 )
                 for p in source.iter(f"{NRML}nodalPlane")
             ),
             tuple(
-                (float(h.get("depth")), float(h.get("probability")))
+                (float(h.attrib["depth"]), float(h.attrib["probability"]))
                 for h in source.iter(f"{NRML}hypoDepth")
             ),
         )
         if (mfd := source.find(f"{NRML}incrementalMFD")) is not None:
-            min_magnitude, width = float(mfd.get("minMag")), float(mfd.get("binWidth"))
+            min_magnitude, width = (
+                float(mfd.attrib["minMag"]),
+                float(mfd.attrib["binWidth"]),
+            )
             bins = [
                 (round(min_magnitude + i * width, 6), float(rate))
-                for i, rate in enumerate(mfd.find(f"{NRML}occurRates").text.split())
+                for i, rate in enumerate(mfd.findtext(f"{NRML}occurRates", "").split())
             ]
         elif (mfd := source.find(f"{NRML}truncGutenbergRichterMFD")) is not None:
             bins = truncated_gr_bins(
                 *(
-                    float(mfd.get(key))
+                    float(mfd.attrib[key])
                     for key in ("aValue", "bValue", "minMag", "maxMag")
                 )
             )
@@ -277,7 +279,7 @@ def read_point_sources(
             case None:
                 occurrence = None
             case "NegativeBinomialTOM":
-                occurrence = (float(source.get("alpha")), float(source.get("mu")))
+                occurrence = (float(source.attrib["alpha"]), float(source.attrib["mu"]))
             case tom:
                 raise ValueError(
                     f"Point source {nshm_id} has unknown occurrence model {tom}"
@@ -340,7 +342,7 @@ def _insert_fault_sources(
     fault_rate_set_ids: dict[str, int] = {}
     slip_rates: dict[int, np.ndarray] = {}
     rates: dict[int, np.ndarray] = {}
-    reference_hash = reference = None
+    reference_hash, reference = None, b""
 
     for branch, solution in zip(branches, solutions, strict=True):
         with zipfile.ZipFile(io.BytesIO(solution)) as archive:
@@ -365,7 +367,7 @@ def _insert_fault_sources(
                     sort_keys=True,
                 ).encode()
             )
-            if reference is None:
+            if not reference:
                 reference_hash, reference = geometry_hash.digest(), solution
             elif geometry_hash.digest() != reference_hash:
                 raise ValueError(f"Fault geometry differs in branch {branch['tag']}")
@@ -381,9 +383,9 @@ def _insert_fault_sources(
             )
             if nshm_id not in deformation_model_ids:
                 deformation_model_ids[nshm_id] = db.execute(
-                    "INSERT INTO deformation_model (component_id, nshm_id, name) VALUES (?, ?, ?)",
+                    "INSERT INTO deformation_model (component_id, nshm_id, name) VALUES (?, ?, ?) RETURNING deformation_model_id",
                     (component_id, nshm_id, branch["parameters"]["deformation_model"]),
-                ).lastrowid
+                ).fetchone()[0]
             deformation_model_id = deformation_model_ids[nshm_id]
             branch_deformation_model_ids[branch["tag"]] = deformation_model_id
             section_slip_rates = np.array(
@@ -399,9 +401,9 @@ def _insert_fault_sources(
                 )
 
             fault_rate_set_id = db.execute(
-                "INSERT INTO fault_rate_set (component_id, toshi_id) VALUES (?, ?)",
+                "INSERT INTO fault_rate_set (component_id, toshi_id) VALUES (?, ?) RETURNING fault_rate_set_id",
                 (component_id, branch["inversion"]["inversion_id"]),
-            ).lastrowid
+            ).fetchone()[0]
             fault_rate_set_ids[branch["tag"]] = fault_rate_set_id
             rupture_rates = pd.read_csv(archive.open("solution/rates.csv"))
             if not np.array_equal(
@@ -425,9 +427,9 @@ def _insert_fault_sources(
         parent = f["properties"]["ParentID"]
         if parent not in fault_ids:
             fault_ids[parent] = db.execute(
-                "INSERT INTO fault (component_id, nshm_id, name) VALUES (?, ?, ?)",
+                "INSERT INTO fault (component_id, nshm_id, name) VALUES (?, ?, ?) RETURNING fault_id",
                 (component_id, parent, f["properties"]["ParentName"]),
-            ).lastrowid
+            ).fetchone()[0]
     first_section_id = _next_id(db, "fault_section")
     db.executemany(
         "INSERT INTO fault_section VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -576,9 +578,9 @@ def _insert_point_sources(
             raise ValueError(f"Point source geometry differs in {toshi_id}")
 
         rate_set_id = db.execute(
-            "INSERT INTO point_source_rate_set (component_id, toshi_id) VALUES (?, ?)",
+            "INSERT INTO point_source_rate_set (component_id, toshi_id) VALUES (?, ?) RETURNING point_source_rate_set_id",
             (component_id, toshi_id),
-        ).lastrowid
+        ).fetchone()[0]
         rate_set_ids[toshi_id] = rate_set_id
         db.executemany(
             "INSERT INTO mfd_bin VALUES (?, ?, ?, ?)",
@@ -638,9 +640,9 @@ def _insert_component(
         raise ValueError(f"{name} has more than one rupture set")
 
     component_id = db.execute(
-        "INSERT INTO component (name, tectonic_region_type, rupture_set_toshi_id) VALUES (?, ?, ?)",
+        "INSERT INTO component (name, tectonic_region_type, rupture_set_toshi_id) VALUES (?, ?, ?) RETURNING component_id",
         (name, tectonic_region_type, next(iter(rupture_sets), None)),
-    ).lastrowid
+    ).fetchone()[0]
 
     fault_branches = [b for b in branches if b["inversion"]]
     deformation_model_ids, fault_rate_set_ids = (
