@@ -8,6 +8,7 @@ The [wiki](https://github.com/ucgmsim/NSHM2022DB/wiki) has the documentation:
 - [Structure](https://github.com/ucgmsim/NSHM2022DB/wiki/Structure): how the parts of the source model link together.
 - [Schema](https://github.com/ucgmsim/NSHM2022DB/wiki/Schema): the tables, with example queries.
 - [Read API](https://github.com/ucgmsim/NSHM2022DB/wiki/Read-API): how to read the database from Python.
+- [Explorer](https://github.com/ucgmsim/NSHM2022DB/wiki/Explorer): an interactive map of the database in a browser.
 - [Source Model](https://github.com/ucgmsim/NSHM2022DB/wiki/Source-Model): background on the NSHM 2022 source model, the source files and how they map to the tables.
 
 The DDL is in [`nshmdb/schema/schema.sql`](nshmdb/schema/schema.sql).

@@ -38,6 +38,13 @@ include = ["nshmdb*"]
 
 [project.scripts]
 nshmdb = "nshmdb.scripts.nshm_db_generator:app"
+nshmdb-explorer = "nshmdb.explorer.app:app"
+
+[project.optional-dependencies]
+explorer = [
+    "panel>=1.9.5",
+    "pydeck>=0.9.3",
+]
 
 [tool.ruff.lint]
 extend-select = [

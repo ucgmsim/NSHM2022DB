@@ -8,6 +8,7 @@ Read the pages in this order:
 2. [Structure](Structure.md): how the parts of the source model link together.
 3. [Schema](Schema.md): the tables, with example queries.
 4. [Read API](Read-API.md): how to read the database from Python.
-5. [Source Model](Source-Model.md): background on the NSHM 2022 source model, the source files and how they map to the tables.
+5. [Explorer](Explorer.md): an interactive map of the database in a browser.
+6. [Source Model](Source-Model.md): background on the NSHM 2022 source model, the source files and how they map to the tables.
 
 The `wiki/` folder of the repository is the source of these pages. A GitHub Action publishes it to the wiki on every push to `main` that changes it. Edit the files in the repository, not in the wiki.
