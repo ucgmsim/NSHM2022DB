@@ -190,7 +190,17 @@ erDiagram
 
 ## Obtain the database
 
-A database is published on Dropbox at `/QuakeCoRE/Public/NSHMDB` with every version release, as `nshmdb-vX.Y.Z.zip`, with a `.sha256` checksum beside it. Each GitHub release description links to its zip. Download and unzip it. Open `nshmdb.db` with any SQLite client, or with the read API of this package:
+Each [GitHub release](https://github.com/ucgmsim/NSHM2022DB/releases) has the database as the asset `nshmdb.zip`. The [`latest-main`](https://github.com/ucgmsim/NSHM2022DB/releases/tag/latest-main) pre-release has a database built from the latest commit on main, and it changes with every merge. Use a versioned release for reproducible work. Download and unzip the database:
+
+```bash
+# The latest release
+curl -LO https://github.com/ucgmsim/NSHM2022DB/releases/latest/download/nshmdb.zip
+# The latest commit on main
+curl -LO https://github.com/ucgmsim/NSHM2022DB/releases/download/latest-main/nshmdb.zip
+unzip nshmdb.zip
+```
+
+Open `nshmdb.db` with any SQLite client, or with the read API of this package:
 
 ```python
 from nshmdb.nshmdb import NSHMDB
