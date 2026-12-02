@@ -5,17 +5,15 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "nshmdb"
 authors = [{name="ucgmsim"}]
-description = "A library for working with 2022 NSHM fault geometry"
+description = "A database of the NZ NSHM 2022 source model, with all logic tree branches"
 readme = "README.md"
 requires-python = ">=3.11"
 dynamic = ["version"]
 dependencies = [
     "numpy>=1.26.0",
     "pandas>=2.1.1",
-    "pyproj>=3.6.1",
     "qcore-utils[cli]>=2026.8.2",
     "requests>=2.32.0",
-    "shapely>=2.0.2",
     "source-modelling>=2025.12.1",
     "typer>=0.15.4",
 ]
@@ -27,12 +25,14 @@ test = [
   "coverage[toml]",
 ]
 types = [
-  "types-shapely",
   "pandas-stubs",
   "ty",
 ]
 dev = ["ruff", "deptry", "ty", "numpydoc"]
 
+
+[tool.setuptools.packages.find]
+include = ["nshmdb*"]
 
 [tool.setuptools_scm]
 
@@ -88,12 +88,13 @@ known-first-party = [
 
 [tool.coverage.run]
 omit = [
-     "nshmdb/api.py",
      "nshmdb/scripts/nshm_db_generator.py"
 ]
 
-[tool.numpydoc_validation]
-checks = [
+[tool.npdlint]
+include = ["nshmdb"]
+extend-exclude = ["**/__init__.py"]
+select = [
   "GL05",
   "GL08",
   "GL10",
@@ -109,9 +110,23 @@ checks = [
   "RT03",
   "RT04",
   "YD01",
+  "NQ",
 ]
 # remember to use single quotes for regex in TOML
-exclude = [ # don't report on objects that match any of these regex
+exclude-object-patterns = [ # don't report on objects that match any of these regex
   '\.undocumented_method$',
   '\.__repr__$',
 ]
+property-form = "type-line"
+
+[[tool.npdlint.scope]]
+match = { nested = true }
+extend-ignore = ["GL08"]
+
+[[tool.npdlint.scope]]
+match = { overload = true }
+extend-ignore = ["GL08"]
+
+[[tool.npdlint.scope]]
+match = { private = true }
+skip = true

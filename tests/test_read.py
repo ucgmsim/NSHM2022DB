@@ -1,0 +1,467 @@
+import sqlite3
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+from test_build import (  # noqa: F401
+    CRU_TAG,
+    CRU_TAG_GEOLOGIC,
+    CRU_TAG_TD,
+    branch_sets,
+    files,
+    run_build,
+)
+
+from nshmdb.read import NSHMDB, FaultSection, Rupture
+from source_modelling.sources import Fault
+
+HIK_TAGS = (
+    "[dmTL, bN[0.95, 16.5], C4.0, s0.42]",
+    "[dmTL, bN[0.95, 16.5], C4.0, s1.0]",
+)
+
+
+@pytest.fixture
+def db_path(run_build: Callable) -> Path:  # noqa: F811
+    return run_build(files(), branch_sets())
+
+
+@pytest.fixture
+def nshm(db_path: Path) -> Iterator[NSHMDB]:
+    with NSHMDB(db_path) as database:
+        yield database
+
+
+def branch_id(nshm: NSHMDB, tag: str) -> int:
+    branches = nshm.branches()
+    return int(branches.loc[branches["nshm_tag"] == tag, "branch_id"].iloc[0])
+
+
+def view_rates(nshm: NSHMDB, sql: str) -> list[tuple]:
+    return [tuple(row) for row in nshm.connection.execute(sql)]
+
+
+# branches
+
+
+def test_branches_all(nshm: NSHMDB) -> None:
+    branches = nshm.branches()
+    assert list(branches.columns) == [
+        "branch_id",
+        "component",
+        "weight",
+        "deformation_model",
+        "deformation_model_nshm_id",
+        "time_dependent",
+        "b_value",
+        "m5_rate",
+        "scaling_constant",
+        "rate_scaling",
+        "slab_rate_model",
+        "slab_depth_surfaces",
+        "nshm_tag",
+    ]
+    assert branches["component"].value_counts().to_dict() == {
+        "crustal": 3,
+        "hikurangi": 2,
+        "puysegur": 2,
+        "slab": 1,
+    }
+
+
+def test_branches_crustal(nshm: NSHMDB) -> None:
+    crustal = nshm.branches("crustal").set_index("nshm_tag")
+    assert list(crustal["weight"].loc[[CRU_TAG, CRU_TAG_TD, CRU_TAG_GEOLOGIC]]) == [
+        0.5,
+        0.3,
+        0.2,
+    ]
+    assert list(
+        crustal["deformation_model"].loc[[CRU_TAG, CRU_TAG_TD, CRU_TAG_GEOLOGIC]]
+    ) == [
+        "geodetic",
+        "geodetic",
+        "geologic",
+    ]
+    assert list(
+        crustal["deformation_model_nshm_id"].loc[
+            [CRU_TAG, CRU_TAG_TD, CRU_TAG_GEOLOGIC]
+        ]
+    ) == ["GEOD", "GEOD", "GEOL"]
+    assert list(crustal["time_dependent"].loc[[CRU_TAG, CRU_TAG_TD]]) == [0, 1]
+    assert list(
+        crustal.loc[CRU_TAG][["b_value", "m5_rate", "scaling_constant", "rate_scaling"]]
+    ) == [
+        0.823,
+        2.7,
+        4.2,
+        0.66,
+    ]
+
+
+def test_branches_slab_has_no_deformation_model(nshm: NSHMDB) -> None:
+    slab = nshm.branches("slab").iloc[0]
+    assert slab["weight"] == 1.0
+    assert slab["slab_rate_model"] == "uniform"
+    assert slab["slab_depth_surfaces"] == 1
+    assert pd.isna(slab["deformation_model"])
+    assert pd.isna(slab["deformation_model_nshm_id"])
+
+
+def test_branches_hikurangi_deformation_model_ids(nshm: NSHMDB) -> None:
+    hik = nshm.branches("hikurangi").set_index("nshm_tag")
+    assert list(hik.loc[list(HIK_TAGS), "deformation_model_nshm_id"]) == [
+        "GEOD",
+        "HIK_B",
+    ]
+    assert list(hik.loc[list(HIK_TAGS), "weight"]) == [0.6, 0.4]
+
+
+def test_branches_unknown_component_is_empty(nshm: NSHMDB) -> None:
+    assert nshm.branches("nothing").empty
+
+
+# paths
+
+
+def test_paths(nshm: NSHMDB) -> None:
+    paths = nshm.paths()
+    assert list(paths.columns) == [
+        "crustal_branch_id",
+        "hikurangi_branch_id",
+        "puysegur_branch_id",
+        "slab_branch_id",
+        "weight",
+    ]
+    assert len(paths) == 6
+    expected = sorted(c * h for c in (0.5, 0.3, 0.2) for h in (0.6, 0.4))
+    assert sorted(paths["weight"]) == pytest.approx(expected)
+    # Puysegur weight (0.5) is not used, so the weights still sum to one.
+    assert paths["weight"].sum() == pytest.approx(1.0)
+    one = paths[
+        (paths["crustal_branch_id"] == branch_id(nshm, CRU_TAG_TD))
+        & (paths["hikurangi_branch_id"] == branch_id(nshm, HIK_TAGS[1]))
+    ]
+    assert one["weight"].item() == pytest.approx(0.3 * 0.4)
+
+    # Coupling by rank: hikurangi s0.42 pairs with puysegur s0.28.
+    pair = paths.loc[
+        paths["hikurangi_branch_id"] == branch_id(nshm, HIK_TAGS[0]),
+        "puysegur_branch_id",
+    ]
+    assert set(pair) == {branch_id(nshm, "[dm0.7, bN[0.902, 4.6], C4.0, s0.28]")}
+
+
+# ruptures
+
+CRUSTAL_MEAN = {0: 1e-3, 2: 1.5e-4, 3: 1e-3}
+
+
+def test_ruptures_mean(nshm: NSHMDB) -> None:
+    ruptures = nshm.ruptures("crustal")
+    assert list(ruptures.columns) == [
+        "nshm_id",
+        "magnitude",
+        "rake",
+        "area",
+        "length",
+        "rate",
+    ]
+    assert list(ruptures["nshm_id"]) == [0, 2, 3]
+    assert list(ruptures["magnitude"]) == [7.0, 7.2, 7.3]
+    assert list(ruptures["rake"]) == [90.0, 92.0, 93.0]
+    # m^2 to km^2 and m to km.
+    assert list(ruptures["area"]) == pytest.approx([2.0, 4.0, 5.0])
+    assert list(ruptures["length"]) == pytest.approx([3.0, 5.0, 6.0])
+    # Rupture 0: 0.5 + 0.3 + 0.2 branches at 1e-3. Rupture 2: 0.3 * 5e-4. Rupture 3: 0.5 * 2e-3.
+    assert list(ruptures["rate"]) == pytest.approx([1e-3, 1.5e-4, 1e-3])
+
+
+def test_ruptures_mean_equals_view(nshm: NSHMDB) -> None:
+    view = dict(
+        view_rates(
+            nshm,
+            """SELECT rupture.nshm_id, mean_rupture_rate.rate FROM mean_rupture_rate
+            JOIN rupture USING (rupture_id) WHERE rupture.component_id = 1""",
+        )
+    )
+    api = nshm.ruptures("crustal").set_index("nshm_id")["rate"].to_dict()
+    assert api == pytest.approx(view)
+
+
+@pytest.mark.parametrize(
+    ("tag", "expected"),
+    [
+        (CRU_TAG, {0: 1e-3, 3: 2e-3}),
+        (CRU_TAG_TD, {0: 1e-3, 2: 5e-4}),
+        (CRU_TAG_GEOLOGIC, {0: 1e-3}),
+    ],
+)
+def test_ruptures_branch(nshm: NSHMDB, tag: str, expected: dict[int, float]) -> None:
+    ruptures = nshm.ruptures("crustal", branch_id=branch_id(nshm, tag))
+    assert ruptures.set_index("nshm_id")["rate"].to_dict() == pytest.approx(expected)
+
+
+def test_ruptures_magnitude_filters(nshm: NSHMDB) -> None:
+    assert list(nshm.ruptures("crustal", min_magnitude=7.2)["nshm_id"]) == [2, 3]
+    assert list(nshm.ruptures("crustal", max_magnitude=7.2)["nshm_id"]) == [0, 2]
+    assert list(
+        nshm.ruptures("crustal", min_magnitude=7.1, max_magnitude=7.2)["nshm_id"]
+    ) == [2]
+    assert nshm.ruptures("crustal", min_magnitude=8).empty
+
+
+def test_ruptures_fault_name_filter(nshm: NSHMDB) -> None:
+    assert list(nshm.ruptures("crustal", fault_name="fault 11")["nshm_id"]) == [2]
+    assert list(nshm.ruptures("crustal", fault_name="fault 10")["nshm_id"]) == [0, 2, 3]
+    # The rate is still the mean over all branches.
+    assert nshm.ruptures("crustal", fault_name="fault 11")["rate"].iloc[
+        0
+    ] == pytest.approx(1.5e-4)
+    assert nshm.ruptures("crustal", fault_name="no fault").empty
+
+
+def test_ruptures_hikurangi_mean(nshm: NSHMDB) -> None:
+    # Both hikurangi branches have rates 1e-3 and 2e-3 for ruptures 0 and 3.
+    ruptures = nshm.ruptures("hikurangi")
+    assert list(ruptures["nshm_id"]) == [0, 3]
+    assert list(ruptures["rate"]) == pytest.approx([1e-3, 2e-3])
+
+
+# rupture
+
+
+def test_rupture_fields_and_sections(nshm: NSHMDB) -> None:
+    rupture = nshm.rupture("crustal", 2)
+    assert (rupture.component, rupture.nshm_id) == ("crustal", 2)
+    assert (rupture.magnitude, rupture.rake) == (7.2, 92.0)
+    assert (rupture.area, rupture.length) == pytest.approx((4.0, 5.0))
+    # Rupture order is 2, 0, 1, not ascending.
+    assert [s.nshm_id for s in rupture.sections] == [2, 0, 1]
+    assert [s.name for s in rupture.sections] == ["section 2", "section 0", "section 1"]
+    assert [s.fault_name for s in rupture.sections] == [
+        "fault 11",
+        "fault 10",
+        "fault 10",
+    ]
+
+
+def test_rupture_unknown(nshm: NSHMDB) -> None:
+    with pytest.raises(KeyError):
+        nshm.rupture("crustal", 1)
+    with pytest.raises(KeyError):
+        nshm.rupture("crustal", 99)
+
+
+def test_rupture_crustal_faults(nshm: NSHMDB) -> None:
+    faults = nshm.rupture("crustal", 2).faults
+    assert list(faults) == ["fault 11", "fault 10"]
+    assert all(isinstance(f, Fault) for f in faults.values())
+    assert [len(f.planes) for f in faults.values()] == [1, 2]
+
+
+def test_rupture_subduction_faults(nshm: NSHMDB) -> None:
+    faults = nshm.rupture("hikurangi", 0).faults
+    # Rupture 0 has no sections of fault 11 and lists section 1 before section 0.
+    assert list(faults) == ["fault 10: section 1", "fault 10: section 0"]
+    assert all(len(f.planes) == 1 for f in faults.values())
+
+
+# fault sections
+
+
+def test_fault_sections(nshm: NSHMDB) -> None:
+    sections = nshm.fault_sections("crustal")
+    assert list(sections["nshm_id"]) == [0, 1, 2]
+    assert list(sections["fault_name"]) == ["fault 10", "fault 10", "fault 11"]
+    assert list(sections["dip"]) == [60.0] * 3
+    assert list(sections["dip_direction"]) == [100.0] * 3
+    assert list(sections["upper_depth"]) == [0.0] * 3
+    assert list(sections["lower_depth"]) == [15.0] * 3
+    assert sections["trace"].iloc[1].shape == (2, 2)
+    np.testing.assert_allclose(
+        sections["trace"].iloc[1], [[172.5, -43.5], [173.0, -44.0]]
+    )
+
+
+def test_fault_section_planes(nshm: NSHMDB) -> None:
+    section = nshm.rupture("crustal", 0).sections[0]
+    assert section.trace.shape == (2, 2)
+    assert len(section.planes) == 1
+
+
+def test_fault_section_three_point_trace_has_two_planes() -> None:
+    trace = np.array([[172.0, -43.0], [172.5, -43.5], [173.0, -43.5]])
+    section = FaultSection(0, "f", "s", trace, 60.0, 180.0, 90.0, 0.0, 15.0)
+    assert len(section.planes) == 2
+
+
+def test_fault_section_null_dip_direction(db_path: Path) -> None:
+
+    connection = sqlite3.connect(db_path)
+    connection.execute("UPDATE fault_section SET dip_direction = NULL")
+    connection.commit()
+    connection.close()
+    with NSHMDB(db_path) as nshm:
+        section = nshm.fault_sections("hikurangi").iloc[0]
+        # The trace runs from (172, -43) to (172.5, -43.5), bearing about 144 degrees.
+        # The dip direction is 90 degrees clockwise from that.
+        assert section["dip_direction"] == pytest.approx(234.0, abs=1.0)
+        assert len(nshm.rupture("hikurangi", 0).sections[0].planes) == 1
+
+
+# point sources
+
+
+def test_point_source(nshm: NSHMDB) -> None:
+    source = nshm.point_source("crustal", "cru000001")
+    assert (source.component, source.nshm_id) == ("crustal", "cru000001")
+    assert (source.lon, source.lat) == (172.0, -43.0)
+    assert (source.upper_seismogenic_depth, source.lower_seismogenic_depth) == (
+        0.0,
+        40.0,
+    )
+    assert source.magnitude_scaling_relation == "PointMSR"
+    assert source.rupture_aspect_ratio == 1.0
+    assert source.nodal_planes.to_dict("records") == [
+        {"strike": 18.0, "dip": 75.0, "rake": 165.0, "weight": 1.0}
+    ]
+    assert source.hypocentre_depths.to_dict("records") == [
+        {"depth": 5.0, "weight": 1.0}
+    ]
+
+
+def test_point_source_unknown(nshm: NSHMDB) -> None:
+    with pytest.raises(KeyError):
+        nshm.point_source("crustal", "cru999999")
+    with pytest.raises(KeyError):
+        nshm.point_source("hikurangi", "cru000001")
+
+
+def test_point_sources(nshm: NSHMDB) -> None:
+    sources = nshm.point_sources("crustal")
+    assert list(sources.columns) == [
+        "nshm_id",
+        "lon",
+        "lat",
+        "upper_seismogenic_depth",
+        "lower_seismogenic_depth",
+        "magnitude_scaling_relation",
+        "rupture_aspect_ratio",
+    ]
+    assert list(sources["nshm_id"]) == ["cru000001", "cru000002"]
+    assert list(nshm.point_sources("slab")["nshm_id"]) == ["slab000001"]
+
+
+# mfds
+
+
+def mfd_dict(frame: pd.DataFrame) -> dict:
+    return frame.set_index(["nshm_id", frame["magnitude"].round(6)])["rate"].to_dict()
+
+
+def test_mfds_mean(nshm: NSHMDB) -> None:
+    mfds = nshm.mfds("crustal")
+    assert list(mfds.columns) == ["nshm_id", "magnitude", "rate"]
+    # Branches 1 and 2 (weight 0.8) use nrmlA, branch 3 (weight 0.2) uses nrmlB. Zero bins are absent.
+    assert mfd_dict(mfds) == pytest.approx(
+        {
+            ("cru000001", 5.0): 0.8 * 1e-3 + 0.2 * 2e-3,
+            ("cru000001", 5.2): 0.8 * 5e-4 + 0.2 * 1e-3,
+            ("cru000002", 5.0): 0.8 * 1e-4 + 0.2 * 2e-4,
+        }
+    )
+
+
+def test_mfds_mean_equals_view(nshm: NSHMDB) -> None:
+    view = {
+        (nshm_id, round(magnitude, 6)): rate
+        for nshm_id, magnitude, rate in view_rates(
+            nshm,
+            """SELECT point_source.nshm_id, mean_mfd_bin.magnitude, mean_mfd_bin.rate
+            FROM mean_mfd_bin JOIN point_source USING (point_source_id)
+            WHERE point_source.component_id = 1""",
+        )
+    }
+    assert mfd_dict(nshm.mfds("crustal")) == pytest.approx(view)
+
+
+@pytest.mark.parametrize(
+    ("tag", "expected"),
+    [
+        (
+            CRU_TAG,
+            {
+                ("cru000001", 5.0): 1e-3,
+                ("cru000001", 5.2): 5e-4,
+                ("cru000002", 5.0): 1e-4,
+            },
+        ),
+        (
+            CRU_TAG_GEOLOGIC,
+            {
+                ("cru000001", 5.0): 2e-3,
+                ("cru000001", 5.2): 1e-3,
+                ("cru000002", 5.0): 2e-4,
+            },
+        ),
+    ],
+)
+def test_mfds_branch(nshm: NSHMDB, tag: str, expected: dict) -> None:
+    mfds = nshm.mfds("crustal", branch_id=branch_id(nshm, tag))
+    assert mfd_dict(mfds) == pytest.approx(expected)
+
+
+def test_mfds_nshm_id_filter(nshm: NSHMDB) -> None:
+    mfds = nshm.mfds("crustal", nshm_id="cru000002")
+    assert mfd_dict(mfds) == pytest.approx(
+        {("cru000002", 5.0): 0.8 * 1e-4 + 0.2 * 2e-4}
+    )
+    assert nshm.mfds("crustal", nshm_id="cru999999").empty
+
+
+# read-only
+
+
+def test_read_only(nshm: NSHMDB) -> None:
+    with pytest.raises(sqlite3.OperationalError):
+        nshm.connection.execute("DELETE FROM metadata")
+    with pytest.raises(sqlite3.OperationalError):
+        nshm.connection.execute("CREATE TABLE x (a)")
+
+
+def test_missing_file_is_not_created(tmp_path: Path) -> None:
+    path = tmp_path / "missing.db"
+    with pytest.raises(sqlite3.OperationalError):
+        NSHMDB(path)
+    assert not path.exists()
+
+
+@pytest.mark.parametrize(
+    ("used", "expected"),
+    [((0, 1, 2), ["A"]), ((2, 0), ["A (1)", "A (2)"]), ((1, 0, 3), ["A (1)", "A (2)"])],
+)
+def test_rupture_faults_split_where_sections_are_skipped(
+    used: tuple[int, ...], expected: list[str]
+) -> None:
+    # Four chained sections of fault A. Skipping a section splits the fault.
+    sections = [
+        FaultSection(
+            i,
+            "A",
+            f"A {i}",
+            np.array([[172 + 0.1 * i, -43.0], [172.1 + 0.1 * i, -43.0]]),
+            60,
+            0,
+            90,
+            0,
+            10,
+        )
+        for i in range(4)
+    ]
+    rupture = Rupture("crustal", 0, 7, 90, 1, 1, [sections[i] for i in used])
+    faults = rupture.faults
+    assert sorted(faults) == expected
+    assert sum(len(fault.planes) for fault in faults.values()) == len(used)
