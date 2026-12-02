@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from nshmdb import build
+from nshmdb.builder import build, logic_tree, point_sources, weka
 
 # Fixture builders
 
@@ -244,10 +244,10 @@ def run_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable:
 
     def run(file_map: dict[str, bytes], sets: list[dict] | None) -> Path:
         monkeypatch.setattr(
-            build, "_download", lambda api_key, toshi_id, cache_dir: file_map[toshi_id]
+            weka, "download", lambda api_key, toshi_id, cache_dir: file_map[toshi_id]
         )
         db_path = tmp_path / "nshm.db"
-        build.build("key", "1.0.4", db_path, branch_sets=sets)
+        build("key", "1.0.4", db_path, branch_sets=sets)
         return db_path
 
     return run
@@ -263,7 +263,7 @@ def db(run_build: Callable) -> Iterator[sqlite3.Connection]:
 
 
 def test_parse_tag() -> None:
-    assert build.parse_tag(CRU_TAG) == {
+    assert logic_tree.parse_tag(CRU_TAG) == {
         "deformation_model": "geodetic",
         "time_dependent": 0,
         "b_value": 0.823,
@@ -271,14 +271,14 @@ def test_parse_tag() -> None:
         "scaling_constant": 4.2,
         "rate_scaling": 0.66,
     }
-    assert build.parse_tag("[dm0.7, bN[0.902, 4.6], C4.0, s0.28]") == {
+    assert logic_tree.parse_tag("[dm0.7, bN[0.902, 4.6], C4.0, s0.28]") == {
         "deformation_model": "0.7",
         "b_value": 0.902,
         "m5_rate": 4.6,
         "scaling_constant": 4.0,
         "rate_scaling": 0.28,
     }
-    assert build.parse_tag("[runiform, d1]") == {
+    assert logic_tree.parse_tag("[runiform, d1]") == {
         "slab_rate_model": "uniform",
         "slab_depth_surfaces": 1,
     }
@@ -286,7 +286,7 @@ def test_parse_tag() -> None:
 
 def test_parse_tag_unknown_token() -> None:
     with pytest.raises(ValueError, match="Unknown branch tag token"):
-        build.parse_tag("[dmTL, xyz1]")
+        logic_tree.parse_tag("[dmTL, xyz1]")
 
 
 @pytest.mark.parametrize(
@@ -296,7 +296,7 @@ def test_parse_tag_unknown_token() -> None:
 def test_truncated_gr_bins(
     limits: tuple[float, float], count: int, first: float, last: float
 ) -> None:
-    bins = build.truncated_gr_bins(2.5, 1.06, *limits)
+    bins = point_sources.truncated_gr_bins(2.5, 1.06, *limits)
     assert len(bins) == count
     assert bins[0][0] == pytest.approx(first)
     assert bins[-1][0] == pytest.approx(last)
@@ -507,7 +507,7 @@ def test_read_point_sources_unknown(source: str, message: str) -> None:
     with zipfile.ZipFile(io.BytesIO(nrml_zip(source))) as archive:
         nrml = archive.read("source_model.xml")
     with pytest.raises(ValueError, match=message):
-        list(build.read_point_sources(nrml))
+        list(point_sources.read_point_sources(nrml))
 
 
 def test_weights_must_sum_to_one(run_build: Callable) -> None:
@@ -528,32 +528,32 @@ def test_download_uses_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         calls.append(kwargs)
         return response(json=lambda: {"data": {"node": {"file_url": "u"}}})
 
-    monkeypatch.setattr(build.requests, "post", post)
+    monkeypatch.setattr(weka.requests, "post", post)
     monkeypatch.setattr(
-        build.requests, "get", lambda url, timeout: response(content=b"zip")
+        weka.requests, "get", lambda url, timeout: response(content=b"zip")
     )
-    assert build._download("key", "File:1", tmp_path) == b"zip"
-    assert build._download("key", "File:1", tmp_path) == b"zip"
+    assert weka.download("key", "File:1", tmp_path) == b"zip"
+    assert weka.download("key", "File:1", tmp_path) == b"zip"
     assert len(calls) == 1
     assert calls[0]["headers"] == {"X-API-KEY": "key"}
 
 
 def test_graphql_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        build.requests,
+        weka.requests,
         "post",
         lambda url, **kwargs: response(json=lambda: {"errors": ["bad"]}),
     )
     with pytest.raises(RuntimeError, match="Weka API error"):
-        build._graphql("key", "query")
+        weka.graphql("key", "query")
 
 
 def test_build_fetches_logic_tree(
     run_build: Callable, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        build,
-        "_graphql",
+        weka,
+        "graphql",
         lambda api_key, query, **variables: {
             "get_model": {"source_logic_tree": {"branch_sets": branch_sets()}}
         },

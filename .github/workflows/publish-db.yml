@@ -65,11 +65,18 @@ jobs:
           # A release build shouldn't restore a cache other runs could write.
           enable-cache: false
 
+      - name: Cache the source files
+        # v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: source-files
+          key: nshm-source-files-${{ env.NSHM_VERSION }}
+
       - name: Build database
         env:
           NSHMDB_API_KEY: ${{ secrets.NSHMDB_API_KEY }}
         run: |
-          uv run --no-dev nshmdb "$NSHM_VERSION" nshmdb.db
+          uv run --no-dev nshmdb "$NSHM_VERSION" nshmdb.db --cache-dir source-files
           zip -q nshmdb.zip nshmdb.db
 
       - name: Create or move latest-main

@@ -91,8 +91,10 @@ omit = [
      "nshmdb/scripts/nshm_db_generator.py"
 ]
 
-[tool.numpydoc_validation]
-checks = [
+[tool.npdlint]
+include = ["nshmdb"]
+extend-exclude = ["**/__init__.py"]
+select = [
   "GL05",
   "GL08",
   "GL10",
@@ -108,9 +110,23 @@ checks = [
   "RT03",
   "RT04",
   "YD01",
+  "NQ",
 ]
 # remember to use single quotes for regex in TOML
-exclude = [ # don't report on objects that match any of these regex
+exclude-object-patterns = [ # don't report on objects that match any of these regex
   '\.undocumented_method$',
   '\.__repr__$',
 ]
+property-form = "type-line"
+
+[[tool.npdlint.scope]]
+match = { nested = true }
+extend-ignore = ["GL08"]
+
+[[tool.npdlint.scope]]
+match = { overload = true }
+extend-ignore = ["GL08"]
+
+[[tool.npdlint.scope]]
+match = { private = true }
+skip = true

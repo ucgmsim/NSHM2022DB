@@ -6,16 +6,27 @@ from typing import Annotated
 
 import typer
 
-from nshmdb import build
+from nshmdb.builder import build
 from qcore import cli
 
 app = typer.Typer()
 
 
+def _must_not_exist(path: Path) -> Path:
+    """Reject an existing output path before the build starts."""
+    if path.exists():
+        raise typer.BadParameter(
+            f"{path} already exists; remove it or choose another path."
+        )
+    return path
+
+
 @cli.from_docstring(app)
 def main(
     version: Annotated[str, typer.Argument()],
-    sqlite_db_path: Annotated[Path, typer.Argument(writable=True, dir_okay=False)],
+    sqlite_db_path: Annotated[
+        Path, typer.Argument(writable=True, dir_okay=False, callback=_must_not_exist)
+    ],
     api_key: Annotated[str, typer.Option(envvar="NSHMDB_API_KEY")],
     cache_dir: Annotated[Path | None, typer.Option(file_okay=False)] = None,
 ) -> None:
@@ -32,15 +43,5 @@ def main(
         Weka API key.
     cache_dir : Path | None
         Directory to keep the downloaded source files in, so that a rebuild does not download them again.
-
-    Raises
-    ------
-    typer.BadParameter
-        If `sqlite_db_path` already exists.
     """
-    if sqlite_db_path.exists():
-        raise typer.BadParameter(
-            f"{sqlite_db_path} already exists; remove it or choose another path.",
-            param_hint="SQLITE_DB_PATH",
-        )
-    build.build(api_key, version, sqlite_db_path, cache_dir)
+    build(api_key, version, sqlite_db_path, cache_dir)

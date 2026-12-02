@@ -2,7 +2,7 @@
 
 This document gives background on the source model of the New Zealand National Seismic Hazard Model 2022 (NSHM, version 1.0.4). It explains where the data comes from and how the files map to the database tables.
 
-The terms are in [Terminology](Terminology.md). The structure of the model is in [Structure](Structure.md). The tables are in [Schema](Schema.md) and in [`nshmdb/schema/schema.sql`](https://github.com/ucgmsim/NSHM2022DB/blob/main/nshmdb/schema/schema.sql). The build code is in [`nshmdb/build.py`](https://github.com/ucgmsim/NSHM2022DB/blob/main/nshmdb/build.py).
+The terms are in [Terminology](Terminology.md). The structure of the model is in [Structure](Structure.md). The tables are in [Schema](Schema.md) and in [`nshmdb/schema/schema.sql`](https://github.com/ucgmsim/NSHM2022DB/blob/main/nshmdb/schema/schema.sql). The build code is in [`nshmdb/builder/`](https://github.com/ucgmsim/NSHM2022DB/tree/main/nshmdb/builder), with one module for each stage: `weka` (download), `logic_tree`, `fault_sources`, `point_sources` and `database` (the schema, the metadata and the checks).
 
 The database stores the full source model: every branch, every fault source rupture with a non-zero rate in at least one branch and every point source, with the rates of each branch. It stores only the hazard sources, not the other inversion outputs. It does not store the ground motion characterisation model (GMCM).
 

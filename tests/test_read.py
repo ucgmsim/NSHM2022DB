@@ -14,7 +14,8 @@ from test_build import (  # noqa: F401
     run_build,
 )
 
-from nshmdb.nshmdb import NSHMDB, Fault, FaultSection, Rupture
+from nshmdb.read import NSHMDB, FaultSection, Rupture
+from source_modelling.sources import Fault
 
 HIK_TAGS = (
     "[dmTL, bN[0.95, 16.5], C4.0, s0.42]",

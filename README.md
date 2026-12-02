@@ -203,7 +203,7 @@ unzip nshmdb.zip
 Open `nshmdb.db` with any SQLite client, or with the read API of this package:
 
 ```python
-from nshmdb.nshmdb import NSHMDB
+from nshmdb.read import NSHMDB
 
 with NSHMDB("nshmdb.db") as db:
     rupture = db.rupture("crustal", 71072)

@@ -2,9 +2,9 @@ name: CI
 on: [pull_request]
 jobs:
   ci:
-    uses: ucgmsim/meta-ci-action/.github/workflows/ci.yml@main
+    uses: ucgmsim/meta-ci-action/.github/workflows/ci.yml@v2
     with:
-      package-dir: nshmdb
+      exclude-init: false
       system-packages: "gdal-bin libgdal-dev"
       uv-extra-args: "--all-groups"
       enable-coverage: true

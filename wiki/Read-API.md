@@ -1,9 +1,9 @@
 # Read API
 
-The `nshmdb.nshmdb` module reads the database from Python. It uses the terms in [Terminology](Terminology.md) and the tables in [Schema](Schema.md). For queries that the API does not cover, use SQL on `db.connection` or open the file with any SQLite client.
+The `nshmdb.read` package reads the database from Python. It uses the terms in [Terminology](Terminology.md) and the tables in [Schema](Schema.md). For queries that the API does not cover, use SQL on `db.connection` or open the file with any SQLite client.
 
 ```python
-from nshmdb.nshmdb import NSHMDB
+from nshmdb.read import NSHMDB
 
 with NSHMDB("nshmdb.db") as db:
     rupture = db.rupture("crustal", 71072)
@@ -20,6 +20,12 @@ with NSHMDB("nshmdb.db") as db:
 - **Errors:** a lookup of one object raises `KeyError` if the object does not exist.
 
 ## Methods of `NSHMDB`
+
+`NSHMDB` combines three readers, one module for each part of the [Structure](Structure.md):
+
+- `nshmdb.read.logic_tree`: the branches and the paths.
+- `nshmdb.read.fault_sources`: the fault sections and the ruptures, with their rates.
+- `nshmdb.read.point_sources`: the point sources, with their MFDs.
 
 | Method | Returns |
 |---|---|
