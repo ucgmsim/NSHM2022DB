@@ -20,7 +20,7 @@ import json
 import sqlite3
 from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import Any, Self
 
 import numpy as np
 import pandas as pd
@@ -291,14 +291,14 @@ class NSHMDB:
         """Close the connection."""
         self.connection.close()
 
-    def _frame(self, sql: str, **parameters: str | float | None) -> pd.DataFrame:
+    def _frame(self, sql: str, **parameters: Any) -> pd.DataFrame:
         """Run a query and return the result as a DataFrame.
 
         Parameters
         ----------
         sql : str
             The query, with named parameters.
-        **parameters : str, float or None
+        **parameters : Any
             The parameter values.
 
         Returns
@@ -306,8 +306,7 @@ class NSHMDB:
         pd.DataFrame
             The result.
         """
-        # pandas-stubs leave out None, but sqlite3 binds it as NULL.
-        return pd.read_sql_query(sql, self.connection, params=parameters)  # ty: ignore[invalid-argument-type]
+        return pd.read_sql_query(sql, self.connection, params=parameters)
 
     def branches(self, component: str | None = None) -> pd.DataFrame:
         """Return the branches with their weights and branch parameters.

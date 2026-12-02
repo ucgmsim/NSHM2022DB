@@ -358,12 +358,7 @@ def test_point_sources(nshm: NSHMDB) -> None:
 
 
 def mfd_dict(frame: pd.DataFrame) -> dict:
-    return {
-        (nshm_id, magnitude): rate
-        for nshm_id, magnitude, rate in zip(
-            frame["nshm_id"], frame["magnitude"].round(6), frame["rate"], strict=True
-        )
-    }
+    return frame.set_index(["nshm_id", frame["magnitude"].round(6)])["rate"].to_dict()
 
 
 def test_mfds_mean(nshm: NSHMDB) -> None:

@@ -367,7 +367,7 @@ def _insert_fault_sources(
                     sort_keys=True,
                 ).encode()
             )
-            if not reference:
+            if reference_hash is None:
                 reference_hash, reference = geometry_hash.digest(), solution
             elif geometry_hash.digest() != reference_hash:
                 raise ValueError(f"Fault geometry differs in branch {branch['tag']}")

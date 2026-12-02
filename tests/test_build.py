@@ -5,6 +5,7 @@ import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -239,9 +240,9 @@ def files():
 
 @pytest.fixture
 def run_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable:
-    """Build with the given files and branch sets. Returns the database path."""
+    """Build with the given files and branch sets (None: from the API). Returns the database path."""
 
-    def run(file_map: dict[str, bytes], sets: list[dict]) -> Path:
+    def run(file_map: dict[str, bytes], sets: list[dict] | None) -> Path:
         monkeypatch.setattr(
             build, "_download", lambda api_key, toshi_id, cache_dir: file_map[toshi_id]
         )
@@ -516,15 +517,16 @@ def test_weights_must_sum_to_one(run_build: Callable) -> None:
         run_build(files(), sets)
 
 
+def response(**fields: object) -> SimpleNamespace:
+    return SimpleNamespace(raise_for_status=lambda: None, **fields)
+
+
 def test_download_uses_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = []
 
-    def response(**fields: object) -> object:
-        return type("Response", (), {"raise_for_status": lambda self: None, **fields})()
-
-    def post(url: str, **kwargs: object) -> object:
+    def post(url: str, **kwargs: object) -> SimpleNamespace:
         calls.append(kwargs)
-        return response(json=lambda self: {"data": {"node": {"file_url": "u"}}})
+        return response(json=lambda: {"data": {"node": {"file_url": "u"}}})
 
     monkeypatch.setattr(build.requests, "post", post)
     monkeypatch.setattr(
@@ -540,23 +542,15 @@ def test_graphql_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         build.requests,
         "post",
-        lambda url, **kwargs: type(
-            "Response",
-            (),
-            {
-                "raise_for_status": lambda self: None,
-                "json": lambda self: {"errors": ["bad"]},
-            },
-        )(),
+        lambda url, **kwargs: response(json=lambda: {"errors": ["bad"]}),
     )
     with pytest.raises(RuntimeError, match="Weka API error"):
         build._graphql("key", "query")
 
 
 def test_build_fetches_logic_tree(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    run_build: Callable, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    file_map = files()
     monkeypatch.setattr(
         build,
         "_graphql",
@@ -564,10 +558,6 @@ def test_build_fetches_logic_tree(
             "get_model": {"source_logic_tree": {"branch_sets": branch_sets()}}
         },
     )
-    monkeypatch.setattr(
-        build, "_download", lambda api_key, toshi_id, cache_dir: file_map[toshi_id]
-    )
-    db_path = tmp_path / "nshm.db"
-    build.build("key", "1.0.4", db_path)
+    run_build(files(), None)
     with pytest.raises(FileExistsError):
-        build.build("key", "1.0.4", db_path)
+        run_build(files(), None)

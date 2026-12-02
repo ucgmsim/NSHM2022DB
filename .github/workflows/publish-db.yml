@@ -46,6 +46,8 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Checkout nshmdb
         # v4
@@ -73,10 +75,11 @@ jobs:
       - name: Create or move latest-main
         if: github.event_name == 'push'
         env:
+          # Only the gh steps get the write token, not the build.
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
-            || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+          gh release view "$TAG" > /dev/null 2>&1 \
+            || gh release create "$TAG" \
               --prerelease --target "$GITHUB_SHA" --title "Latest main" \
               --notes "Rolling build of the NSHM $NSHM_VERSION database from the latest commit on main. Use a versioned release for reproducible work."
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" \
@@ -85,4 +88,4 @@ jobs:
       - name: Upload to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" nshmdb.zip --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" nshmdb.zip --clobber
