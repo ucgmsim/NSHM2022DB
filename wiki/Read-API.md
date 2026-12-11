@@ -54,6 +54,8 @@ The database stores the fault section geometry as the NSHM defines it: a trace, 
 2. The plane goes down at `dip` in the direction `dip_direction` to `lower_depth`.
 3. The hikurangi fault sections have no dip direction in the NSHM files. The API uses the direction 90° clockwise from the direction of the trace, as in the NSHM right-hand rule.
 
+The planes are always in NZTM (EPSG:2193): `plane.crs` is EPSG:2193 and `plane.bounds` is (easting, northing, depth) in metres. `dip_direction` is a true bearing. `source_modelling` converts it to an NZTM grid bearing at the first point of each trace segment.
+
 `Rupture.faults` groups the planes into faults:
 
 - **Crustal:** the fault sections of one fault form one `Fault`, with the fault name as the key.

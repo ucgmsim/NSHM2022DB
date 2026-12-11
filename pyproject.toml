@@ -7,7 +7,7 @@ name = "nshmdb"
 authors = [{name="ucgmsim"}]
 description = "A database of the NZ NSHM 2022 source model, with all logic tree branches"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dynamic = ["version"]
 dependencies = [
     "numpy>=1.26.0",
@@ -29,6 +29,11 @@ types = [
   "ty",
 ]
 dev = ["ruff", "deptry", "ty", "numpydoc"]
+
+[tool.uv.sources]
+# Unreleased CRS API (ucgmsim/source_modelling#215, #216). Replace with a
+# minimum-version pin on the breaking release before merge.
+source-modelling = { git = "https://github.com/ucgmsim/source_modelling", branch = "i18n/213-module-crs" }
 
 
 [tool.setuptools.packages.find]

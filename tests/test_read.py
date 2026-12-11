@@ -298,6 +298,37 @@ def test_fault_section_three_point_trace_has_two_planes() -> None:
     assert len(section.planes) == 2
 
 
+@pytest.mark.parametrize(
+    "trace, dip_direction",
+    [
+        ([[172.0, -43.0], [172.5, -43.5], [173.0, -43.5]], 180.0),
+        ([[172.5, -43.5], [173.0, -44.0]], 100.0),
+        ([[176.0, -39.0], [175.5, -40.0]], 300.0),
+    ],
+)
+def test_fault_section_planes_follow_trace(
+    trace: list[list[float]], dip_direction: float
+) -> None:
+    trace_array = np.array(trace)
+    section = FaultSection(
+        0, "f", "s", trace_array, 60.0, dip_direction, 90.0, 2.0, 15.0
+    )
+    for i, plane in enumerate(section.planes):
+        assert plane.crs.to_epsg() == 2193
+        # The top edge is the trace segment, as (lat, lon). The plane orders
+        # its corners by strike and not by trace order, so sort by longitude.
+        top = plane.corners[:2, :2]
+        segment = trace_array[i : i + 2, ::-1]
+        assert top[np.argsort(top[:, 1])] == pytest.approx(
+            segment[np.argsort(segment[:, 1])], abs=1e-9
+        )
+        assert plane.corners[:, 2] == pytest.approx([2000.0, 2000.0, 15000.0, 15000.0])
+        # Plane.dip_dir is the true bearing at one corner of the plane. True
+        # north turns by 0.35 degrees against the grid along a segment of 0.5
+        # degrees of longitude, so the corners agree only to that.
+        assert plane.dip_dir == pytest.approx(dip_direction, abs=0.5)
+
+
 def test_fault_section_null_dip_direction(db_path: Path) -> None:
 
     connection = sqlite3.connect(db_path)
