@@ -137,24 +137,24 @@ class Rupture:
     sections: list[FaultSection]
 
     @property
-    def faults(self) -> dict[str, Fault]:
-        """Return the geometry of the rupture, by fault name.
+    def fault_parts(self) -> dict[str, list[FaultSection]]:
+        """Return the fault sections of the rupture, grouped by fault name.
 
-        Crustal: the fault sections of one fault form one `Fault`, with the
+        Crustal: the fault sections of one fault form one part, with the
         fault name as the key. Some ruptures skip fault sections of a fault.
-        Then each connected part of the fault is a `Fault`, with the key
+        Then each connected part of the fault is a part, with the key
         ``"<fault name> (<n>)"``. Subduction: the fault sections do not
-        connect in a line, so each one is a `Fault`, with the key
+        connect in a line, so each one is a part, with the key
         ``"<fault name>: <fault section name>"``.
 
         Returns
         -------
-        dict[str, Fault]
-            The faults of the rupture, by fault name.
+        dict[str, list[FaultSection]]
+            The fault sections of each part, by fault name.
         """
         if self.component != "crustal":
             return {
-                f"{section.fault_name}: {section.name}": Fault(section.planes)
+                f"{section.fault_name}: {section.name}": [section]
                 for section in self.sections
             }
         # Fault sections that share a trace end point are in the same part.
@@ -175,11 +175,25 @@ class Rupture:
                 part for i, part in enumerate(fault_parts) if i not in touching
             ] + [[section, *(other for i in touching for other in fault_parts[i])]]
         return {
-            name if len(fault_parts) == 1 else f"{name} ({i + 1})": Fault(
-                [plane for section in part for plane in section.planes]
-            )
+            name if len(fault_parts) == 1 else f"{name} ({i + 1})": part
             for name, fault_parts in parts.items()
             for i, part in enumerate(fault_parts)
+        }
+
+    @property
+    def faults(self) -> dict[str, Fault]:
+        """Return the geometry of the rupture, by fault name.
+
+        The keys are the keys of `fault_parts`.
+
+        Returns
+        -------
+        dict[str, Fault]
+            The faults of the rupture, by fault name.
+        """
+        return {
+            name: Fault([plane for section in part for plane in section.planes])
+            for name, part in self.fault_parts.items()
         }
 
 
@@ -315,4 +329,39 @@ class FaultSourceReader(Connection):
         return pd.DataFrame(
             [dataclasses.asdict(FaultSection.from_row(row)) for row in rows],
             columns=[field.name for field in dataclasses.fields(FaultSection)],
+        )
+
+    def slip_rates(self, component: str, branch_id: int | None = None) -> pd.DataFrame:
+        """Return the slip rates of the fault sections of a component.
+
+        Each branch uses the slip rates of its deformation model.
+
+        Parameters
+        ----------
+        component : str
+            The component.
+        branch_id : int, optional
+            Return the slip rates of this branch. By default, return the
+            weighted mean slip rates over all branches of the component.
+
+        Returns
+        -------
+        pd.DataFrame
+            One row per fault section, with the columns ``nshm_id`` and
+            ``slip_rate`` (mm/yr).
+        """
+        return self._frame(
+            """SELECT fault_section.nshm_id,
+                SUM(IIF(:branch_id IS NULL, branch.weight, 1) * slip_rate.slip_rate) AS slip_rate
+            FROM fault_section
+            JOIN fault USING (fault_id)
+            JOIN component USING (component_id)
+            JOIN slip_rate USING (fault_section_id)
+            JOIN branch ON branch.deformation_model_id = slip_rate.deformation_model_id
+            WHERE component.name = :component
+              AND (:branch_id IS NULL OR branch.branch_id = :branch_id)
+            GROUP BY fault_section.fault_section_id
+            ORDER BY fault_section.nshm_id""",
+            component=component,
+            branch_id=branch_id,
         )

@@ -14,7 +14,7 @@ from test_build import (  # noqa: F401
     run_build,
 )
 
-from nshmdb.read import NSHMDB, FaultSection, Rupture
+from nshmdb.read import NSHMDB, Component, FaultSection, Rupture
 from source_modelling.sources import Fault
 
 HIK_TAGS = (
@@ -262,6 +262,14 @@ def test_rupture_crustal_faults(nshm: NSHMDB) -> None:
     assert [len(f.planes) for f in faults.values()] == [1, 2]
 
 
+def test_rupture_fault_parts(nshm: NSHMDB) -> None:
+    rupture = nshm.rupture(Component.crustal, 2)
+    parts = rupture.fault_parts
+    assert list(parts) == list(rupture.faults)
+    assert sorted(s.nshm_id for s in parts["fault 10"]) == [0, 1]
+    assert [s.nshm_id for s in parts["fault 11"]] == [2]
+
+
 def test_rupture_subduction_faults(nshm: NSHMDB) -> None:
     faults = nshm.rupture("hikurangi", 0).faults
     # Rupture 0 has no sections of fault 11 and lists section 1 before section 0.
@@ -270,6 +278,19 @@ def test_rupture_subduction_faults(nshm: NSHMDB) -> None:
 
 
 # fault sections
+
+
+def test_slip_rates_mean(nshm: NSHMDB) -> None:
+    # Geodetic branches (weight 0.8) have slip rates 1, 2, 3, the geologic branch (0.2) 4, 5, 6.
+    slip_rates = nshm.slip_rates("crustal")
+    assert list(slip_rates.columns) == ["nshm_id", "slip_rate"]
+    assert list(slip_rates["nshm_id"]) == [0, 1, 2]
+    assert list(slip_rates["slip_rate"]) == pytest.approx([1.6, 2.6, 3.6])
+
+
+def test_slip_rates_branch(nshm: NSHMDB) -> None:
+    slip_rates = nshm.slip_rates("crustal", branch_id=branch_id(nshm, CRU_TAG_GEOLOGIC))
+    assert list(slip_rates["slip_rate"]) == pytest.approx([4.0, 5.0, 6.0])
 
 
 def test_fault_sections(nshm: NSHMDB) -> None:
