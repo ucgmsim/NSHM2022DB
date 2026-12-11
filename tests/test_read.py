@@ -15,6 +15,7 @@ from test_build import (  # noqa: F401
 )
 
 from nshmdb.read import NSHMDB, FaultSection, Rupture
+from source_modelling import crs
 from source_modelling.sources import Fault
 
 HIK_TAGS = (
@@ -296,6 +297,41 @@ def test_fault_section_three_point_trace_has_two_planes() -> None:
     trace = np.array([[172.0, -43.0], [172.5, -43.5], [173.0, -43.5]])
     section = FaultSection(0, "f", "s", trace, 60.0, 180.0, 90.0, 0.0, 15.0)
     assert len(section.planes) == 2
+
+
+@pytest.mark.parametrize(
+    "trace, dip_direction",
+    [
+        ([[172.0, -43.0], [172.5, -43.5], [173.0, -43.5]], 180.0),
+        ([[172.5, -43.5], [173.0, -44.0]], 100.0),
+        ([[176.0, -39.0], [175.5, -40.0]], 300.0),
+    ],
+)
+def test_fault_section_planes_follow_trace(
+    trace: list[list[float]], dip_direction: float
+) -> None:
+    trace_array = np.array(trace)
+    section = FaultSection(
+        0, "f", "s", trace_array, 60.0, dip_direction, 90.0, 2.0, 15.0
+    )
+    for i, plane in enumerate(section.planes):
+        assert plane.crs.to_epsg() == 2193
+        # The top edge is the trace segment, in (lat, lon) order. The plane
+        # orders its corners by strike, so compare in either order.
+        top = plane.corners[:2]
+        segment = trace_array[i : i + 2, ::-1]
+        if not np.allclose(top[0, :2], segment[0], atol=1e-9):
+            segment = segment[::-1]
+        np.testing.assert_allclose(top[:, :2], segment, atol=1e-9)
+        np.testing.assert_allclose(top[:, 2], 2000.0)
+        np.testing.assert_allclose(plane.corners[2:, 2], 15000.0)
+        # The NZTM bounds are (easting, northing, depth).
+        assert plane.bounds[0, 0] < 2.5e6 < plane.bounds[0, 1]
+        # The dip direction is a true bearing at the first trace point.
+        true_dip_dir = crs.grid_to_true_bearing(
+            trace_array[i, ::-1], plane.dip_dir_grid, plane.crs
+        )
+        assert true_dip_dir == pytest.approx(dip_direction, abs=1e-6)
 
 
 def test_fault_section_null_dip_direction(db_path: Path) -> None:
