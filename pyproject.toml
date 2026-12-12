@@ -14,7 +14,7 @@ dependencies = [
     "pandas>=2.1.1",
     "qcore-utils[cli]>=2026.8.2",
     "requests>=2.32.0",
-    "source-modelling>=2025.12.1",
+    "source-modelling>=2026.12.1",
     "typer>=0.15.4",
 ]
 
@@ -29,11 +29,6 @@ types = [
   "ty",
 ]
 dev = ["ruff", "deptry", "ty", "numpydoc"]
-
-[tool.uv.sources]
-# Unreleased CRS API (ucgmsim/source_modelling#215, #216). Replace with a
-# minimum-version pin on the breaking release before merge.
-source-modelling = { git = "https://github.com/ucgmsim/source_modelling", branch = "i18n/213-module-crs" }
 
 
 [tool.setuptools.packages.find]
