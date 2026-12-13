@@ -9,8 +9,12 @@ import numpy as np
 import pandas as pd
 
 from nshmdb.read.connection import Connection
-from qcore import coordinates, geo
+from qcore import geo
+from source_modelling import crs
 from source_modelling.sources import Fault, Plane
+
+# The NSHM is a New Zealand model, so its planes are always in NZTM.
+_NZTM = crs.validate_crs(2193)
 
 _SECTION_COLUMNS = """fault_section.nshm_id, fault.name AS fault_name, fault_section.name,
     fault_section.trace, fault_section.dip, fault_section.dip_direction, fault_section.rake,
@@ -91,16 +95,17 @@ class FaultSection:
         Returns
         -------
         list[Plane]
-            The planes, in trace order.
+            The planes, in trace order, in NZTM (EPSG:2193).
         """
-        trace = coordinates.wgs_depth_to_nztm(self.trace[:, ::-1])
+        trace = crs.wgs_depth_to_projected(self.trace[:, ::-1], _NZTM)
         return [
-            Plane.from_nztm_trace(
+            Plane.from_projected_trace(
                 trace[i : i + 2],
                 self.upper_depth,
                 self.lower_depth,
                 self.dip,
                 dip_dir=self.dip_direction,
+                crs=_NZTM,
             )
             for i in range(len(trace) - 1)
         ]
