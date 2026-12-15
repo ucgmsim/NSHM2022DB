@@ -5,6 +5,6 @@ downloads every source file of the logic tree, checks that the geometry is
 the same in all branches of a component, and writes the database.
 """
 
-from nshmdb.builder.database import build
+from .database import build
 
 __all__ = ["build"]

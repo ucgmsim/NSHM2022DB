@@ -2,10 +2,10 @@
 
 import pandas as pd
 
-from nshmdb.read.connection import Connection
+from . import connection
 
 
-class LogicTreeReader(Connection):
+class LogicTreeReader(connection.Connection):
     """Read the logic tree."""
 
     def branches(self, component: str | None = None) -> pd.DataFrame:

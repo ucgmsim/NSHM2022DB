@@ -8,10 +8,11 @@ from typing import Self
 import numpy as np
 import pandas as pd
 
-from nshmdb.read.connection import Connection
 from qcore import geo
 from source_modelling import crs
 from source_modelling.sources import Fault, Plane
+
+from . import connection
 
 # The NSHM is a New Zealand model, so its planes are always in NZTM.
 _NZTM = crs.validate_crs(2193)
@@ -202,7 +203,7 @@ class Rupture:
         }
 
 
-class FaultSourceReader(Connection):
+class FaultSourceReader(connection.Connection):
     """Read the fault sources."""
 
     def rupture(self, component: str, nshm_id: int) -> Rupture:

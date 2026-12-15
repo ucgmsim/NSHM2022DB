@@ -4,7 +4,7 @@ import dataclasses
 
 import pandas as pd
 
-from nshmdb.read.connection import Connection
+from . import connection
 
 
 @dataclasses.dataclass
@@ -43,7 +43,7 @@ class PointSource:
     hypocentre_depths: pd.DataFrame
 
 
-class PointSourceReader(Connection):
+class PointSourceReader(connection.Connection):
     """Read the point sources."""
 
     def point_source(self, component: str, nshm_id: str) -> PointSource:
