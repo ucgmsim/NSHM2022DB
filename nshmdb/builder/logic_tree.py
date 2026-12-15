@@ -6,7 +6,7 @@ import sqlite3
 from typing import Any
 
 from .. import constants
-from . import fault_sources, point_sources
+from . import fault_sources, ids, point_sources
 
 COMPONENTS = {
     "CRU": (constants.Component.crustal, "Active Shallow Crust"),
@@ -81,8 +81,8 @@ def insert_component(
     Raises
     ------
     ValueError
-        If the weights do not sum to 1 or the component has more than one
-        rupture set.
+        If the weights do not sum to 1, the component has more than one
+        rupture set, or an id is out of range.
     """
     name, tectonic_region_type = COMPONENTS[branch_set["short_name"]]
     branches = branch_set["branches"]
@@ -99,15 +99,22 @@ def insert_component(
     if len(rupture_sets) > 1:
         raise ValueError(f"{name} has more than one rupture set")
 
-    component_id = db.execute(
-        "INSERT INTO component (name, tectonic_region_type) VALUES (?, ?) RETURNING component_id",
-        (name, tectonic_region_type),
-    ).fetchone()[0]
-    first_branch_id = db.execute(
-        "SELECT COALESCE(MAX(branch_id), 0) + 1 FROM branch"
-    ).fetchone()[0]
-    for i, branch in enumerate(branches):
-        branch["branch_id"] = first_branch_id + i
+    component_id = constants.COMPONENT_IDS[name]
+    db.execute(
+        "INSERT INTO component VALUES (?, ?, ?)",
+        (component_id, name, tectonic_region_type),
+    )
+    # The ids follow the rank of the tag, so they do not depend on the API order.
+    for rank, branch in enumerate(sorted(branches, key=lambda b: b["tag"]), 1):
+        branch["branch_id"] = ids.rank_id(component_id, rank, "Branch")
+    # Rate sets: one per NRML file, ranked by the smallest tag of the branches that use it.
+    first_tag: dict[str, str] = {}
+    for branch in sorted(branches, key=lambda b: b["tag"]):
+        first_tag.setdefault(branch["distributed"]["nrml_id"], branch["tag"])
+    rate_set_ids = {
+        toshi_id: ids.rank_id(component_id, rank, "Point source rate set")
+        for rank, toshi_id in enumerate(first_tag, 1)
+    }
 
     fault_branches = [b for b in branches if b["inversion"]]
     if fault_branches:
@@ -118,11 +125,13 @@ def insert_component(
             (download(b["inversion"]["inversion_id"]) for b in fault_branches),
             rake=RAKES.get(name),
         )
-    point_source_files = dict.fromkeys(b["distributed"]["nrml_id"] for b in branches)
-    point_source_rate_set_ids = point_sources.insert_point_sources(
+    point_sources.insert_point_sources(
         db,
         component_id,
-        ((toshi_id, download(toshi_id)) for toshi_id in point_source_files),
+        (
+            (toshi_id, rate_set_id, download(toshi_id))
+            for toshi_id, rate_set_id in rate_set_ids.items()
+        ),
     )
 
     fixed_columns = [
@@ -145,7 +154,7 @@ def insert_component(
                 b["branch_id"],
                 component_id,
                 b["weight"],
-                point_source_rate_set_ids[b["distributed"]["nrml_id"]],
+                rate_set_ids[b["distributed"]["nrml_id"]],
                 b["tag"],
                 *(b["parameters"].get(column) for column in parameter_columns),
             )

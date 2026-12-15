@@ -22,7 +22,7 @@ flowchart TD
 
 The geometry of a component has two parts, one for each source type:
 
-- **Fault source geometry:** the faults, their fault sections and the ruptures. `slab` has none.
+- **Fault source geometry:** the faults, their fault sections and the fault ruptures. `slab` has none.
 - **Point source geometry:** the point sources, with their location, seismogenic depth range, nodal planes and hypocentre depths.
 
 ## 2. Components
@@ -208,6 +208,8 @@ flowchart TB
 ```
 
 Every object in the geometry and in the rates belongs to one component. A branch has one point source rate set, identified by `point_source_rate_set_id`. The rupture rates belong to the branch.
+
+The database ids of the objects derive from the GNS numbers and the component. Section 1.1 of [Schema](Schema.md) gives the formulas.
 
 ## 8. The rate of a branch and of a path
 

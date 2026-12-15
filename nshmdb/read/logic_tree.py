@@ -21,6 +21,8 @@ class LogicTreeReader(connection.Connection):
         pd.DataFrame
             One row per branch, with the columns ``branch_id``, ``component``,
             ``weight``, ``deformation_model``, the other branch parameters and ``nshm_tag``.
+            ``branch_id`` is ``component_id * 100 + rank``, where the rank is
+            the position of ``nshm_tag`` among the tags of the component.
         """
         return self._frame(
             """SELECT branch.branch_id, component.name AS component, branch.weight,

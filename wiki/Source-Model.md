@@ -177,8 +177,8 @@ The build checks that the geometry is the same in all branches of a component. I
 | `dm` in the tag | `branch.deformation_model` |
 | `td`, `C`, `s`, `r`, `d` in the tag | `branch.time_dependent` (1 or 0), `scaling_constant`, `rate_scaling`, `slab_rate_model`, `slab_depth_surfaces` |
 | `bN[b, N]` in the tag | `branch.b_value`, `m5_rate` |
-| `inversion_id` | `rupture_rate` of the branch (the file is the source of its rates) |
-| `nrml_id` | `branch.point_source_rate_set_id`, `mfd_bin.point_source_rate_set_id` (one ID per distinct file) |
+| `inversion_id` | `fault_rupture_rate` of the branch (the file is the source of its rates) |
+| `nrml_id` | `branch.point_source_rate_set_id`, `mfd_bin.point_source_rate_set_id` (one ID per distinct file, ranked as in [Schema](Schema.md), section 1.1) |
 | rank of `rate_scaling` in `hikurangi` and `puysegur` | `branch.coupled_branch_id` (hikurangi branches) |
 
 A token that is not in the table above stops the build.
@@ -187,8 +187,8 @@ A token that is not in the table above stops the build.
 
 | Property | Table.column |
 |---|---|
-| `ParentID`, `ParentName` | `fault.nshm_id`, `name` |
-| `FaultID` | `fault_section.nshm_id` |
+| `ParentID`, `ParentName` | `fault.nshm_parent_id`, `name` |
+| `FaultID` | `fault_section.nshm_fault_id` |
 | `FaultName` | `fault_section.name` |
 | geometry `coordinates` | `fault_section.trace` |
 | `DipDeg`, `DipDir`, `Rake` | `fault_section.dip`, `dip_direction`, `rake` |
@@ -204,15 +204,15 @@ A token that is not in the table above stops the build.
 
 | Source | Table.column |
 |---|---|
-| `properties.csv`: `Rupture Index`, `Magnitude`, `Average Rake (degrees)` | `rupture.nshm_id`, `magnitude`, `rake` |
-| `properties.csv`: `Area (m^2)`, `Length (m)` | `rupture.area` (km², divided by 10^6), `length` (km, divided by 10^3) |
-| `indices.csv`: the section indices in order | `rupture_section.fault_section_id`, `position` (from 0) |
-| `rates.csv`: `Annual Rate` > 0 | `rupture_rate.rate`, one row per branch and rupture |
+| `properties.csv`: `Rupture Index`, `Magnitude`, `Average Rake (degrees)` | `fault_rupture.nshm_rupture_index`, `magnitude`, `rake` |
+| `properties.csv`: `Area (m^2)`, `Length (m)` | `fault_rupture.area` (km², divided by 10^6), `length` (km, divided by 10^3) |
+| `indices.csv`: the section indices in order | `fault_rupture_section.fault_section_id`, `position` (from 0) |
+| `rates.csv`: `Annual Rate` > 0 | `fault_rupture_rate.rate`, one row per branch and rupture |
 
-- `rupture.rake` is 90 for `hikurangi`, in place of the file value 0.
+- `fault_rupture.rake` is 90 for `hikurangi`, in place of the file value 0.
 - The rows of `properties.csv` and `rates.csv` must be in `Rupture Index` order. The build checks this.
 - The build stores a rupture only if its rate is above zero in at least one branch of the component.
-- A rate of zero gives no `rupture_rate` row.
+- A rate of zero gives no `fault_rupture_rate` row.
 - `properties.csv` and `indices.csv` must be the same in all branches of the component. The build takes them from the first.
 
 ### 5.4 Point source NRML
@@ -221,7 +221,7 @@ The build takes the point source geometry, the nodal planes and the hypocentre d
 
 | Source | Table.column |
 |---|---|
-| `pointSource id` | `point_source.nshm_id` |
+| `pointSource id` | `point_source.nshm_source_id` |
 | `gml:pos` | `point_source.lon`, `lat` |
 | `upperSeismoDepth`, `lowerSeismoDepth` | `point_source.upper_seismogenic_depth`, `lower_seismogenic_depth` |
 | `nodalPlane strike dip rake probability` | `nodal_plane.strike`, `dip`, `rake`, `weight` |

@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .. import constants
 from . import logic_tree, point_sources, weka
 
 
@@ -52,6 +53,7 @@ def build(
                 "INSERT INTO metadata VALUES (?, ?)",
                 [
                     ("nshm_version", version),
+                    ("schema_version", str(constants.SCHEMA_VERSION)),
                     ("nshmdb_version", importlib.metadata.version("nshmdb")),
                     ("built_at", datetime.now(UTC).isoformat(timespec="seconds")),
                     ("mfd_bin_width", str(point_sources.MFD_BIN_WIDTH)),

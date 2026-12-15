@@ -8,6 +8,8 @@ from xml.etree import ElementTree
 
 import numpy as np
 
+from . import ids
+
 MFD_BIN_WIDTH = 0.1
 """Bin width for Gutenberg-Richter MFDs: `width_of_mfd_bin` of the NSHM v1.0.4
 OpenQuake configuration (nzshm-model, oq_config_nshm_v1.0.4.json)."""
@@ -71,7 +73,7 @@ def read_point_sources(
     Yields
     ------
     tuple[str, tuple, list[tuple[float, float]]]
-        For each point source: the NSHM ID; the geometry (lon, lat, upper and
+        For each point source: the NRML source id; the geometry (lon, lat, upper and
         lower seismogenic depth, dispersion, nodal planes, hypocentre depths);
         and the MFD bins (magnitude, rate). The dispersion is None for a
         Poisson point source.
@@ -82,7 +84,7 @@ def read_point_sources(
         If a point source has an MFD or occurrence model that is not known.
     """
     for source in ElementTree.fromstring(nrml).iter(f"{NRML}pointSource"):
-        nshm_id = source.attrib["id"]
+        nshm_source_id = source.attrib["id"]
         lon, lat = map(float, source.findtext(f".//{GML}pos", "").split())
         match source.get("tom"):
             case None:
@@ -91,7 +93,7 @@ def read_point_sources(
                 dispersion = float(source.attrib["alpha"])
             case tom:
                 raise ValueError(
-                    f"Point source {nshm_id} has unknown occurrence model {tom}"
+                    f"Point source {nshm_source_id} has unknown occurrence model {tom}"
                 )
         geometry = (
             lon,
@@ -130,15 +132,15 @@ def read_point_sources(
                 )
             )
         else:
-            raise ValueError(f"Point source {nshm_id} has no known MFD")
-        yield nshm_id, geometry, bins
+            raise ValueError(f"Point source {nshm_source_id} has no known MFD")
+        yield nshm_source_id, geometry, bins
 
 
 def insert_point_sources(
     db: sqlite3.Connection,
     component_id: int,
-    source_models: Iterator[tuple[str, bytes]],
-) -> dict[str, int]:
+    source_models: Iterator[tuple[str, int, bytes]],
+) -> None:
     """Insert the point source geometry and rates of a component.
 
     Parameters
@@ -146,38 +148,36 @@ def insert_point_sources(
     db : sqlite3.Connection
         Database.
     component_id : int
-        Component key.
-    source_models : Iterator[tuple[str, bytes]]
-        (Toshi ID, NRML zip) of each distinct point source file of the component.
-
-    Returns
-    -------
-    dict[str, int]
-        Toshi ID to point source rate set key. The keys are unique across
-        all components.
+        Component key. The point source ids derive from it and from the NSHM
+        source ids.
+    source_models : Iterator[tuple[str, int, bytes]]
+        (Toshi ID, point source rate set key, NRML zip) of each distinct point
+        source file of the component.
 
     Raises
     ------
     ValueError
-        If the point source geometry or dispersion differs between files.
+        If the point source geometry or dispersion differs between files, or a
+        source id is not a 3-letter prefix and digits.
     """
-    rate_set_ids: dict[str, int] = {}
     reference = None
-    first_rate_set_id = db.execute(
-        "SELECT COALESCE(MAX(point_source_rate_set_id), 0) + 1 FROM branch"
-    ).fetchone()[0]
-    for rate_set_id, (toshi_id, data) in enumerate(source_models, first_rate_set_id):
+    for toshi_id, rate_set_id, data in source_models:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             (name,) = (n for n in archive.namelist() if n.endswith(".xml"))
             sources = list(read_point_sources(archive.read(name)))
-        geometry = {nshm_id: source_geometry for nshm_id, source_geometry, _ in sources}
+        geometry = {
+            nshm_source_id: source_geometry
+            for nshm_source_id, source_geometry, _ in sources
+        }
         if reference is None:
             reference = geometry
-            first_id = db.execute(
-                "SELECT COALESCE(MAX(point_source_id), 0) + 1 FROM point_source"
-            ).fetchone()[0]
             point_source_ids = {
-                nshm_id: first_id + i for i, nshm_id in enumerate(geometry)
+                nshm_source_id: ids.object_id(
+                    component_id,
+                    ids.source_number(nshm_source_id),
+                    "Point source number",
+                )
+                for nshm_source_id in geometry
             }
             db.executemany(
                 "INSERT INTO point_source VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -205,14 +205,12 @@ def insert_point_sources(
         elif geometry != reference:
             raise ValueError(f"Point source geometry differs in {toshi_id}")
 
-        rate_set_ids[toshi_id] = rate_set_id
         db.executemany(
             "INSERT INTO mfd_bin VALUES (?, ?, ?, ?)",
             (
-                (rate_set_id, point_source_ids[nshm_id], magnitude, rate)
-                for nshm_id, _, bins in sources
+                (rate_set_id, point_source_ids[nshm_source_id], magnitude, rate)
+                for nshm_source_id, _, bins in sources
                 for magnitude, rate in bins
                 if rate > 0
             ),
         )
-    return rate_set_ids

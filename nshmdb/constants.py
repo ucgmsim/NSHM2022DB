@@ -2,6 +2,11 @@
 
 from enum import StrEnum
 
+SCHEMA_VERSION = 1
+"""The version of the database layout. Bump it on any change to the tables, the
+columns or the id scheme. The build writes it to ``metadata.schema_version``. The
+read API refuses a file with a different value."""
+
 
 class Component(StrEnum):
     """A component of the source model, with its name in the database."""
@@ -10,3 +15,12 @@ class Component(StrEnum):
     hikurangi = "hikurangi"
     puysegur = "puysegur"
     slab = "slab"
+
+
+COMPONENT_IDS = {
+    Component.crustal: 1,
+    Component.hikurangi: 2,
+    Component.puysegur: 3,
+    Component.slab: 4,
+}
+"""Component name to its fixed ``component_id``."""

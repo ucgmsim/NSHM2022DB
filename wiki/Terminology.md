@@ -7,7 +7,7 @@ This page defines the terms that the database, the code and the docs use. Each c
 - Use the domain term (PSHA, OpenQuake) where one exists and is clear. Do not use NSHM project jargon or file-format names as concept names.
 - Use full words in code names. Do not use abbreviations such as `ds`, `dm`, `tom` or `srm`.
 - Use one term for one concept in prose, code and tables. The code name is the prose term in `snake_case`.
-- Keep NSHM names only as provenance (for example `nshm_id`), never as the main name of a concept.
+- Keep NSHM names only as provenance (for example `nshm_tag`), never as the main name of a concept.
 
 ## 1. Model and logic tree
 
@@ -54,8 +54,8 @@ A branch has earthquakes of two source types. Their rates add.
 | Trace | `trace` | The line of the top edge of a fault section, as a list of (lon, lat) points. | `geometry` in `fault_sections.geojson` |
 | Dip direction | `dip_direction` | The azimuth to which the fault section dips, in degrees. | `DipDir` |
 | Upper depth, lower depth | `upper_depth`, `lower_depth` | The depths of the top and the bottom edge of a fault section, in km. | `UpDepth`, `LowDepth` |
-| Rupture | `rupture` | One earthquake scenario on faults: an ordered list of fault sections that break together, with a magnitude, a rake, an area and a length. A rupture is stored only if its rate is above zero in at least one branch. | Rupture |
-| Rupture rate | `rupture_rate` | The annual rate of a rupture in one branch. | `Annual Rate` in `rates.csv` |
+| Fault rupture | `fault_rupture` | One earthquake scenario on faults (point sources have no stored ruptures): an ordered list of fault sections that break together, with a magnitude, a rake, an area and a length. A rupture is stored only if its rate is above zero in at least one branch. | Rupture |
+| Fault rupture rate | `fault_rupture_rate` | The annual rate of a rupture in one branch. | `Annual Rate` in `rates.csv` |
 | Rupture set | | All ruptures that the fault inversion of a component considers. Provenance only: the database stores only the ruptures with a rate. | Rupture set |
 
 ## 5. Point sources
@@ -84,8 +84,9 @@ A branch has earthquakes of two source types. Their rates add.
 
 | Term | Code name | Definition |
 |---|---|---|
-| Database ID | `<table>_id` | The integer key of a row. It is assigned at build time and changes on rebuild. Do not use it outside the database. |
-| NSHM ID | `nshm_id` | The ID of an object in the NSHM files: `FaultID`, `ParentID`, `Rupture Index` or the point source `id`. It is unique in a component. |
+| Database ID | `<table>_id` | The integer key of a row. The build derives it from the NSHM numbers, so it is stable for a given `nshm_version` and `schema_version`. Use it to refer to an object. See [Schema](Schema.md), section 1.1. |
+| NSHM ID | `nshm_parent_id`, `nshm_fault_id`, `nshm_rupture_index`, `nshm_source_id` | The ID of an object in the GNS files: `ParentID`, `FaultID`, `Rupture Index` or the point source `id`. It is unique in a component. It is for reference only: use it to compare with GNS or OpenQuake output. |
+| Schema version | `schema_version` | The integer in the metadata that names the version of the tables, the columns and the id scheme. |
 | Toshi ID | - | The ID of a file in the NSHM data store (Toshi), from the Weka API. The build uses it to download files. The database does not store it. |
 
 ## 8. Terms not used

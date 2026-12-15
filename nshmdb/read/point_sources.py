@@ -15,8 +15,12 @@ class PointSource:
     ----------
     component : str
         The component.
-    nshm_id : str
-        The NSHM ID, for example ``cru000001``.
+    point_source_id : int
+        The database ID: ``component_id * 1000000`` plus the number in
+        ``nshm_source_id``.
+    nshm_source_id : str
+        The ID of the NRML point source (OpenQuake: source id), for example
+        ``cru000001``. For reference only.
     lon, lat : float
         The location, in degrees.
     upper_seismogenic_depth, lower_seismogenic_depth : float
@@ -31,7 +35,8 @@ class PointSource:
     """
 
     component: str
-    nshm_id: str
+    point_source_id: int
+    nshm_source_id: str
     lon: float
     lat: float
     upper_seismogenic_depth: float
@@ -44,15 +49,13 @@ class PointSource:
 class PointSourceReader(connection.Connection):
     """Read the point sources."""
 
-    def point_source(self, component: str, nshm_id: str) -> PointSource:
+    def point_source(self, point_source_id: int) -> PointSource:
         """Return one point source with its nodal planes and hypocentre depths.
 
         Parameters
         ----------
-        component : str
-            The component.
-        nshm_id : str
-            The NSHM ID of the point source.
+        point_source_id : int
+            The database ID of the point source.
 
         Returns
         -------
@@ -65,19 +68,20 @@ class PointSourceReader(connection.Connection):
             If the database has no such point source.
         """
         row = self.connection.execute(
-            """SELECT point_source.point_source_id, point_source.lon, point_source.lat,
-                point_source.upper_seismogenic_depth, point_source.lower_seismogenic_depth,
-                point_source.dispersion
+            """SELECT component.name AS component, point_source.nshm_source_id, point_source.lon,
+                point_source.lat, point_source.upper_seismogenic_depth,
+                point_source.lower_seismogenic_depth, point_source.dispersion
             FROM point_source
             JOIN component USING (component_id)
-            WHERE component.name = ? AND point_source.nshm_id = ?""",
-            (component, nshm_id),
+            WHERE point_source.point_source_id = ?""",
+            (point_source_id,),
         ).fetchone()
         if row is None:
-            raise KeyError(f"No {component} point source with NSHM ID {nshm_id}.")
+            raise KeyError(f"No point source with point_source_id {point_source_id}.")
         return PointSource(
-            component,
-            nshm_id,
+            row["component"],
+            point_source_id,
+            row["nshm_source_id"],
             row["lon"],
             row["lat"],
             row["upper_seismogenic_depth"],
@@ -85,12 +89,12 @@ class PointSourceReader(connection.Connection):
             self._frame(
                 """SELECT strike, dip, rake, weight FROM nodal_plane
                 WHERE point_source_id = :id ORDER BY strike, dip, rake""",
-                id=row["point_source_id"],
+                id=point_source_id,
             ),
             self._frame(
                 """SELECT depth, weight FROM hypocentre_depth
                 WHERE point_source_id = :id ORDER BY depth""",
-                id=row["point_source_id"],
+                id=point_source_id,
             ),
             row["dispersion"],
         )
@@ -106,26 +110,28 @@ class PointSourceReader(connection.Connection):
         Returns
         -------
         pd.DataFrame
-            One row per point source, with the columns ``nshm_id``, ``lon``,
+            One row per point source, with the columns ``point_source_id``,
+            ``nshm_source_id``, ``lon``,
             ``lat``, ``upper_seismogenic_depth``, ``lower_seismogenic_depth`` and
             ``dispersion`` (None for a Poisson point source).
         """
         return self._frame(
-            """SELECT point_source.nshm_id, point_source.lon, point_source.lat,
+            """SELECT point_source.point_source_id, point_source.nshm_source_id,
+                point_source.lon, point_source.lat,
                 point_source.upper_seismogenic_depth, point_source.lower_seismogenic_depth,
                 point_source.dispersion
             FROM point_source
             JOIN component USING (component_id)
             WHERE component.name = :component
-            ORDER BY point_source.nshm_id""",
+            ORDER BY point_source.point_source_id""",
             component=component,
         )
 
     def mfds(
         self,
-        component: str,
+        component: str | None = None,
         branch_id: int | None = None,
-        nshm_id: str | None = None,
+        point_source_id: int | None = None,
     ) -> pd.DataFrame:
         """Return the MFDs of the point sources of a component.
 
@@ -133,20 +139,31 @@ class PointSourceReader(connection.Connection):
 
         Parameters
         ----------
-        component : str
-            The component.
+        component : str, optional
+            The component. Required if `branch_id` is not given. If both are
+            given, they must agree.
         branch_id : int, optional
-            Return the MFDs of this branch. By default, return the weighted
-            mean MFDs over all branches of the component.
-        nshm_id : str, optional
+            Return the MFDs of this branch. The component is the component of
+            the branch. By default, return the weighted mean MFDs over all
+            branches of `component`.
+        point_source_id : int, optional
             Return the MFD of this point source only.
 
         Returns
         -------
         pd.DataFrame
-            One row per magnitude bin, with the columns ``nshm_id``,
+            One row per magnitude bin, with the columns ``point_source_id``,
             ``magnitude`` (bin centre) and ``rate``.
+
+        Raises
+        ------
+        ValueError
+            If neither `component` nor `branch_id` is given, or the branch is
+            not a branch of `component`.
+        KeyError
+            If `branch_id` is not a branch.
         """
+        component = self._component_name(component, branch_id)
         return self._frame(
             """WITH rate_set_weight AS (
                 -- Branches share point source rate sets: sum their weights once.
@@ -155,17 +172,17 @@ class PointSourceReader(connection.Connection):
                 FROM branch
                 WHERE :branch_id IS NULL OR branch_id = :branch_id
                 GROUP BY point_source_rate_set_id)
-            SELECT point_source.nshm_id, mfd_bin.magnitude,
+            SELECT point_source.point_source_id, mfd_bin.magnitude,
                 SUM(rate_set_weight.weight * mfd_bin.rate) AS rate
             FROM point_source
             JOIN component USING (component_id)
             JOIN mfd_bin USING (point_source_id)
             JOIN rate_set_weight USING (point_source_rate_set_id)
             WHERE component.name = :component
-              AND (:nshm_id IS NULL OR point_source.nshm_id = :nshm_id)
+              AND (:point_source_id IS NULL OR point_source.point_source_id = :point_source_id)
             GROUP BY point_source.point_source_id, mfd_bin.magnitude
-            ORDER BY point_source.nshm_id, mfd_bin.magnitude""",
+            ORDER BY point_source.point_source_id, mfd_bin.magnitude""",
             component=component,
             branch_id=branch_id,
-            nshm_id=nshm_id,
+            point_source_id=point_source_id,
         )

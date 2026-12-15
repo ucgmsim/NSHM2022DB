@@ -12,6 +12,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from . import ids
+
 # Slip rates differ between deformation models, so they are not part of the geometry.
 SLIP_RATE_KEYS = ("SlipRate", "SlipRateStdDev")
 
@@ -30,7 +32,8 @@ def insert_fault_sources(
     db : sqlite3.Connection
         Database.
     component_id : int
-        Component key.
+        Component key. The ids of the faults, fault sections and fault
+        ruptures derive from it and from the NSHM numbers.
     branches : list[dict[str, Any]]
         The Weka branches of the component, each with its parsed
         ``parameters``, its ``inversion`` source and its ``branch_id``.
@@ -43,8 +46,8 @@ def insert_fault_sources(
     Raises
     ------
     ValueError
-        If the geometry differs between the solution files, or a solution file is
-        inconsistent.
+        If the geometry differs between the solution files, a solution file is
+        inconsistent, or an NSHM number is outside 0 to 999,999.
     """
     rates: dict[int, np.ndarray] = {}
     reference_hash, reference = None, b""
@@ -91,7 +94,7 @@ def insert_fault_sources(
         properties = pd.read_csv(archive.open("ruptures/properties.csv"))
         indices = archive.read("ruptures/indices.csv").decode()
 
-    # Fault sections: feature i must be FaultID i, as the section keys follow the feature order.
+    # Fault sections: the FaultIDs must be 0, 1, 2, ... as the rupture indices refer to them.
     if [f["properties"]["FaultID"] for f in features] != list(range(len(features))):
         raise ValueError("fault_sections.geojson is not in FaultID order")
     fault_ids = {}
@@ -99,17 +102,24 @@ def insert_fault_sources(
         parent = f["properties"]["ParentID"]
         if parent not in fault_ids:
             fault_ids[parent] = db.execute(
-                "INSERT INTO fault (component_id, nshm_id, name) VALUES (?, ?, ?) RETURNING fault_id",
-                (component_id, parent, f["properties"]["ParentName"]),
+                "INSERT INTO fault VALUES (?, ?, ?, ?) RETURNING fault_id",
+                (
+                    ids.object_id(component_id, parent, "ParentID"),
+                    component_id,
+                    parent,
+                    f["properties"]["ParentName"],
+                ),
             ).fetchone()[0]
-    first_section_id = db.execute(
-        "SELECT COALESCE(MAX(fault_section_id), 0) + 1 FROM fault_section"
-    ).fetchone()[0]
+    section_ids = [
+        ids.object_id(component_id, p["FaultID"], "FaultID")
+        for f in features
+        if (p := f["properties"])
+    ]
     db.executemany(
         "INSERT INTO fault_section VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             (
-                first_section_id + i,
+                section_ids[i],
                 fault_ids[p["ParentID"]],
                 p["FaultID"],
                 p["FaultName"],
@@ -130,13 +140,11 @@ def insert_fault_sources(
         raise ValueError("properties.csv is not in rupture index order")
     used = np.flatnonzero(np.any(np.array(list(rates.values())) > 0, axis=0))
     rupture_ids = np.full(len(properties), -1)
-    rupture_ids[used] = db.execute(
-        "SELECT COALESCE(MAX(rupture_id), 0) + 1 FROM rupture"
-    ).fetchone()[0] + np.arange(len(used))
+    rupture_ids[used] = [ids.object_id(component_id, i, "Rupture Index") for i in used]
     if rake is not None:
         properties["Average Rake (degrees)"] = rake
     db.executemany(
-        "INSERT INTO rupture VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO fault_rupture VALUES (?, ?, ?, ?, ?, ?, ?)",
         (
             (int(rupture_ids[i]), component_id, int(i), *map(float, row))
             for i, row in zip(
@@ -154,21 +162,21 @@ def insert_fault_sources(
     rows = csv.reader(io.StringIO(indices))
     next(rows)
     db.executemany(
-        "INSERT INTO rupture_section VALUES (?, ?, ?)",
+        "INSERT INTO fault_rupture_section VALUES (?, ?, ?)",
         (
-            (int(rupture_ids[int(row[0])]), position, first_section_id + int(section))
+            (int(rupture_ids[int(row[0])]), position, section_ids[int(section)])
             for row in rows
             if rupture_ids[int(row[0])] >= 0
             for position, section in enumerate(row[2 : 2 + int(row[1])])
         ),
     )
     if db.execute(
-        "SELECT COUNT(DISTINCT rupture_id) FROM rupture_section JOIN rupture USING (rupture_id) WHERE component_id = ?",
+        "SELECT COUNT(DISTINCT fault_rupture_id) FROM fault_rupture_section JOIN fault_rupture USING (fault_rupture_id) WHERE component_id = ?",
         (component_id,),
     ).fetchone()[0] != len(used):
         raise ValueError("indices.csv does not list every rupture with a rate")
     db.executemany(
-        "INSERT INTO rupture_rate VALUES (?, ?, ?)",
+        "INSERT INTO fault_rupture_rate VALUES (?, ?, ?)",
         (
             (branch_id, int(rupture_ids[i]), float(branch_rates[i]))
             for branch_id, branch_rates in rates.items()

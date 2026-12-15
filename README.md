@@ -44,11 +44,26 @@ from nshmdb.read import NSHMDB
 with NSHMDB("nshmdb.db") as db:
     branches = db.branches("crustal")  # one row per logic tree branch
     paths = db.paths()  # logic tree paths with weights
-    rupture = db.rupture("crustal", 71072)
+    rupture = db.rupture(1071072)  # by fault_rupture_id
     faults = rupture.faults  # dict of fault name to source_modelling Fault
     large = db.ruptures("crustal", min_magnitude=7.5)  # weighted mean rates
-    mfds = db.mfds("crustal", nshm_id="cru000001")  # MFD of one point source
+    one = db.ruptures(branch_id=int(branches["branch_id"].iloc[0]))  # rates of one branch
+    mfds = db.mfds("hikurangi", point_source_id=2000001)  # MFD of one point source
 ```
+
+`NSHMDB` checks the `schema_version` in the metadata when it opens a file. It raises `ValueError` if the version differs from the version of the package.
+
+## Identifiers
+
+The database ids derive from the GNS numbers, so they are the same in every build of the same `nshm_version` and `schema_version`:
+
+- `component_id`: `crustal` 1, `hikurangi` 2, `puysegur` 3, `slab` 4.
+- `fault_id`, `fault_section_id`, `fault_rupture_id`, `point_source_id`: `component_id * 1000000 + n`. Here `n` is the GNS `ParentID`, `FaultID`, `Rupture Index` or the number in the point source id.
+- `branch_id`, `point_source_rate_set_id`: `component_id * 100 + rank`.
+
+For example, the crustal rupture with `Rupture Index` 71072 has `fault_rupture_id` 1071072. The point source `hik000001` has `point_source_id` 2000001. [Schema](https://github.com/ucgmsim/NSHM2022DB/wiki/Schema) defines the ranks.
+
+The `nshm_*` columns hold the GNS ids for reference only. The database and the read API use the internal ids. Use the `nshm_*` columns only to compare with GNS or OpenQuake output.
 
 ## Documentation
 
