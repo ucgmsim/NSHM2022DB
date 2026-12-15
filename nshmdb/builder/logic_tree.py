@@ -67,7 +67,7 @@ def insert_component(
     branch_set: dict[str, Any],
     download: Any,
 ) -> None:
-    """Insert one component: its geometry, rate sets and branches.
+    """Insert one component: its branches, geometry and rates.
 
     Parameters
     ----------
@@ -100,12 +100,17 @@ def insert_component(
         raise ValueError(f"{name} has more than one rupture set")
 
     component_id = db.execute(
-        "INSERT INTO component (name, tectonic_region_type, rupture_set_toshi_id) VALUES (?, ?, ?) RETURNING component_id",
-        (name, tectonic_region_type, next(iter(rupture_sets), None)),
+        "INSERT INTO component (name, tectonic_region_type) VALUES (?, ?) RETURNING component_id",
+        (name, tectonic_region_type),
     ).fetchone()[0]
+    first_branch_id = db.execute(
+        "SELECT COALESCE(MAX(branch_id), 0) + 1 FROM branch"
+    ).fetchone()[0]
+    for i, branch in enumerate(branches):
+        branch["branch_id"] = first_branch_id + i
 
     fault_branches = [b for b in branches if b["inversion"]]
-    deformation_model_ids, fault_rate_set_ids = (
+    if fault_branches:
         fault_sources.insert_fault_sources(
             db,
             component_id,
@@ -113,9 +118,6 @@ def insert_component(
             (download(b["inversion"]["inversion_id"]) for b in fault_branches),
             rake=RAKES.get(name),
         )
-        if fault_branches
-        else ({}, {})
-    )
     point_source_files = dict.fromkeys(b["distributed"]["nrml_id"] for b in branches)
     point_source_rate_set_ids = point_sources.insert_point_sources(
         db,
@@ -123,28 +125,29 @@ def insert_component(
         ((toshi_id, download(toshi_id)) for toshi_id in point_source_files),
     )
 
-    columns = [
+    fixed_columns = [
+        "branch_id",
         "component_id",
         "weight",
-        "deformation_model_id",
-        "fault_rate_set_id",
         "point_source_rate_set_id",
         "nshm_tag",
-        *(column for column, _ in TAG_TOKENS.values() if column != "deformation_model"),
+    ]
+    parameter_columns = [
+        *(column for column, _ in TAG_TOKENS.values()),
         "b_value",
         "m5_rate",
     ]
+    columns = fixed_columns + parameter_columns
     db.executemany(
         f"INSERT INTO branch ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
         (
             (
+                b["branch_id"],
                 component_id,
                 b["weight"],
-                deformation_model_ids.get(b["tag"]),
-                fault_rate_set_ids.get(b["tag"]),
                 point_source_rate_set_ids[b["distributed"]["nrml_id"]],
                 b["tag"],
-                *(b["parameters"].get(column) for column in columns[6:]),
+                *(b["parameters"].get(column) for column in parameter_columns),
             )
             for b in branches
         ),
@@ -152,7 +155,10 @@ def insert_component(
 
 
 def insert_coupled_branches(db: sqlite3.Connection) -> None:
-    """Couple each hikurangi branch to the puysegur branch with the same rate_scaling rank.
+    """Set branch.coupled_branch_id on each hikurangi branch.
+
+    The value is the puysegur branch with the same rate_scaling rank.
+    Call this after all components are inserted.
 
     Parameters
     ----------
@@ -181,6 +187,6 @@ def insert_coupled_branches(db: sqlite3.Connection) -> None:
     }:
         raise ValueError("hikurangi and puysegur rate_scaling levels do not match")
     db.executemany(
-        "INSERT INTO coupled_branch VALUES (?, ?)",
-        ((branch_id, puysegur[rank]) for branch_id, rank in ranks["hikurangi"]),
+        "UPDATE branch SET coupled_branch_id = ? WHERE branch_id = ?",
+        ((puysegur[rank], branch_id) for branch_id, rank in ranks["hikurangi"]),
     )

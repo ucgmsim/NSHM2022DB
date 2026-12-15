@@ -291,7 +291,7 @@ class FaultSourceReader(connection.Connection):
             FROM rupture
             JOIN component USING (component_id)
             JOIN rupture_rate USING (rupture_id)
-            JOIN branch USING (fault_rate_set_id)
+            JOIN branch USING (branch_id)
             WHERE component.name = :component
               AND (:branch_id IS NULL OR branch.branch_id = :branch_id)
               AND (:min_magnitude IS NULL OR rupture.magnitude >= :min_magnitude)

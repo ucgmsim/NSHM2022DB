@@ -60,7 +60,7 @@ def truncated_gr_bins(
 
 def read_point_sources(
     nrml: bytes,
-) -> Iterator[tuple[str, tuple, list[tuple[float, float]], tuple[float, float] | None]]:
+) -> Iterator[tuple[str, tuple, list[tuple[float, float]]]]:
     """Read the point sources of an NRML 0.4 source model.
 
     Parameters
@@ -70,11 +70,11 @@ def read_point_sources(
 
     Yields
     ------
-    tuple[str, tuple, list[tuple[float, float]], tuple[float, float] | None]
+    tuple[str, tuple, list[tuple[float, float]]]
         For each point source: the NSHM ID; the geometry (lon, lat, upper and
-        lower seismogenic depth, magnitude scaling relation, rupture aspect
-        ratio, nodal planes, hypocentre depths); the MFD bins (magnitude,
-        rate); and the negative binomial (dispersion, mean rate) or None.
+        lower seismogenic depth, dispersion, nodal planes, hypocentre depths);
+        and the MFD bins (magnitude, rate). The dispersion is None for a
+        Poisson point source.
 
     Raises
     ------
@@ -84,13 +84,21 @@ def read_point_sources(
     for source in ElementTree.fromstring(nrml).iter(f"{NRML}pointSource"):
         nshm_id = source.attrib["id"]
         lon, lat = map(float, source.findtext(f".//{GML}pos", "").split())
+        match source.get("tom"):
+            case None:
+                dispersion = None
+            case "NegativeBinomialTOM":
+                dispersion = float(source.attrib["alpha"])
+            case tom:
+                raise ValueError(
+                    f"Point source {nshm_id} has unknown occurrence model {tom}"
+                )
         geometry = (
             lon,
             lat,
             float(source.findtext(f"{NRML}pointGeometry/{NRML}upperSeismoDepth", "")),
             float(source.findtext(f"{NRML}pointGeometry/{NRML}lowerSeismoDepth", "")),
-            source.findtext(f"{NRML}magScaleRel", "").strip(),
-            float(source.findtext(f"{NRML}ruptAspectRatio", "")),
+            dispersion,
             tuple(
                 (
                     float(p.attrib["strike"]),
@@ -123,16 +131,7 @@ def read_point_sources(
             )
         else:
             raise ValueError(f"Point source {nshm_id} has no known MFD")
-        match source.get("tom"):
-            case None:
-                occurrence = None
-            case "NegativeBinomialTOM":
-                occurrence = (float(source.attrib["alpha"]), float(source.attrib["mu"]))
-            case tom:
-                raise ValueError(
-                    f"Point source {nshm_id} has unknown occurrence model {tom}"
-                )
-        yield nshm_id, geometry, bins, occurrence
+        yield nshm_id, geometry, bins
 
 
 def insert_point_sources(
@@ -154,22 +153,24 @@ def insert_point_sources(
     Returns
     -------
     dict[str, int]
-        Toshi ID to point source rate set key.
+        Toshi ID to point source rate set key. The keys are unique across
+        all components.
 
     Raises
     ------
     ValueError
-        If the point source geometry differs between files.
+        If the point source geometry or dispersion differs between files.
     """
     rate_set_ids: dict[str, int] = {}
     reference = None
-    for toshi_id, data in source_models:
+    first_rate_set_id = db.execute(
+        "SELECT COALESCE(MAX(point_source_rate_set_id), 0) + 1 FROM branch"
+    ).fetchone()[0]
+    for rate_set_id, (toshi_id, data) in enumerate(source_models, first_rate_set_id):
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             (name,) = (n for n in archive.namelist() if n.endswith(".xml"))
             sources = list(read_point_sources(archive.read(name)))
-        geometry = {
-            nshm_id: source_geometry for nshm_id, source_geometry, _, _ in sources
-        }
+        geometry = {nshm_id: source_geometry for nshm_id, source_geometry, _ in sources}
         if reference is None:
             reference = geometry
             first_id = db.execute(
@@ -179,9 +180,9 @@ def insert_point_sources(
                 nshm_id: first_id + i for i, nshm_id in enumerate(geometry)
             }
             db.executemany(
-                "INSERT INTO point_source VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO point_source VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    (point_source_ids[n], component_id, n, *g[:6])
+                    (point_source_ids[n], component_id, n, *g[:5])
                     for n, g in geometry.items()
                 ),
             )
@@ -190,7 +191,7 @@ def insert_point_sources(
                 (
                     (point_source_ids[n], *plane)
                     for n, g in geometry.items()
-                    for plane in g[6]
+                    for plane in g[5]
                 ),
             )
             db.executemany(
@@ -198,32 +199,20 @@ def insert_point_sources(
                 (
                     (point_source_ids[n], *depth)
                     for n, g in geometry.items()
-                    for depth in g[7]
+                    for depth in g[6]
                 ),
             )
         elif geometry != reference:
             raise ValueError(f"Point source geometry differs in {toshi_id}")
 
-        rate_set_id = db.execute(
-            "INSERT INTO point_source_rate_set (component_id, toshi_id) VALUES (?, ?) RETURNING point_source_rate_set_id",
-            (component_id, toshi_id),
-        ).fetchone()[0]
         rate_set_ids[toshi_id] = rate_set_id
         db.executemany(
             "INSERT INTO mfd_bin VALUES (?, ?, ?, ?)",
             (
                 (rate_set_id, point_source_ids[nshm_id], magnitude, rate)
-                for nshm_id, _, bins, _ in sources
+                for nshm_id, _, bins in sources
                 for magnitude, rate in bins
                 if rate > 0
-            ),
-        )
-        db.executemany(
-            "INSERT INTO negative_binomial_occurrence VALUES (?, ?, ?, ?)",
-            (
-                (rate_set_id, point_source_ids[nshm_id], *occurrence)
-                for nshm_id, _, _, occurrence in sources
-                if occurrence
             ),
         )
     return rate_set_ids

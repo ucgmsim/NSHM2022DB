@@ -36,7 +36,7 @@ with NSHMDB("nshmdb.db") as db:
 | `ruptures(component, branch_id=None, min_magnitude=None, max_magnitude=None, fault_name=None)` | DataFrame. One row per rupture: `nshm_id`, `magnitude`, `rake`, `area`, `length` and `rate`. `fault_name` keeps the ruptures that include that fault. |
 | `fault_sections(component)` | DataFrame. One row per fault section, with the fields of `FaultSection`. |
 | `point_source(component, nshm_id)` | `PointSource`. |
-| `point_sources(component)` | DataFrame. One row per point source, without nodal planes and hypocentre depths. |
+| `point_sources(component)` | DataFrame. One row per point source, without nodal planes and hypocentre depths. It has a `dispersion` column (`NULL` means Poisson). |
 | `mfds(component, branch_id=None, nshm_id=None)` | DataFrame. One row per magnitude bin: `nshm_id`, `magnitude` (bin centre) and `rate`. `nshm_id` keeps one point source. |
 
 ## Dataclasses
@@ -45,7 +45,7 @@ with NSHMDB("nshmdb.db") as db:
 |---|---|---|
 | `FaultSection` | `nshm_id`, `fault_name`, `name`, `trace` ((n, 2) array of lon, lat), `dip`, `dip_direction`, `rake`, `upper_depth`, `lower_depth` | `planes`: one `source_modelling` `Plane` per trace segment. |
 | `Rupture` | `component`, `nshm_id`, `magnitude`, `rake`, `area`, `length`, `sections` (fault sections in rupture order) | `faults`: a dict of name to `source_modelling` `Fault`. `fault_parts`: the fault sections of each fault, with the same keys. |
-| `PointSource` | `component`, `nshm_id`, `lon`, `lat`, the seismogenic depth range, `magnitude_scaling_relation`, `rupture_aspect_ratio`, `nodal_planes` and `hypocentre_depths` (DataFrames) | none |
+| `PointSource` | `component`, `nshm_id`, `lon`, `lat`, the seismogenic depth range, `nodal_planes` and `hypocentre_depths` (DataFrames), `dispersion` (`None` means Poisson) | none |
 
 ## Fault geometry
 

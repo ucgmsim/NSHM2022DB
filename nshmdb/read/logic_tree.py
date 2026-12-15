@@ -20,19 +20,15 @@ class LogicTreeReader(connection.Connection):
         -------
         pd.DataFrame
             One row per branch, with the columns ``branch_id``, ``component``,
-            ``weight``, ``deformation_model``, ``deformation_model_nshm_id``,
-            the other branch parameters and ``nshm_tag``.
+            ``weight``, ``deformation_model``, the other branch parameters and ``nshm_tag``.
         """
         return self._frame(
             """SELECT branch.branch_id, component.name AS component, branch.weight,
-                deformation_model.name AS deformation_model,
-                deformation_model.nshm_id AS deformation_model_nshm_id,
-                branch.time_dependent, branch.b_value, branch.m5_rate,
+                branch.deformation_model, branch.time_dependent, branch.b_value, branch.m5_rate,
                 branch.scaling_constant, branch.rate_scaling,
                 branch.slab_rate_model, branch.slab_depth_surfaces, branch.nshm_tag
             FROM branch
             JOIN component USING (component_id)
-            LEFT JOIN deformation_model USING (deformation_model_id)
             WHERE :component IS NULL OR component.name = :component
             ORDER BY branch.branch_id""",
             component=component,

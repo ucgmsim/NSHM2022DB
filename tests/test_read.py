@@ -39,7 +39,7 @@ def branch_id(nshm: NSHMDB, tag: str) -> int:
     return int(branches.loc[branches["nshm_tag"] == tag, "branch_id"].iloc[0])
 
 
-def view_rates(nshm: NSHMDB, sql: str) -> list[tuple]:
+def sql_rows(nshm: NSHMDB, sql: str) -> list[tuple]:
     return [tuple(row) for row in nshm.connection.execute(sql)]
 
 
@@ -53,7 +53,6 @@ def test_branches_all(nshm: NSHMDB) -> None:
         "component",
         "weight",
         "deformation_model",
-        "deformation_model_nshm_id",
         "time_dependent",
         "b_value",
         "m5_rate",
@@ -85,11 +84,6 @@ def test_branches_crustal(nshm: NSHMDB) -> None:
         "geodetic",
         "geologic",
     ]
-    assert list(
-        crustal["deformation_model_nshm_id"].loc[
-            [CRU_TAG, CRU_TAG_TD, CRU_TAG_GEOLOGIC]
-        ]
-    ) == ["GEOD", "GEOD", "GEOL"]
     assert list(crustal["time_dependent"].loc[[CRU_TAG, CRU_TAG_TD]]) == [0, 1]
     assert list(
         crustal.loc[CRU_TAG][["b_value", "m5_rate", "scaling_constant", "rate_scaling"]]
@@ -107,15 +101,11 @@ def test_branches_slab_has_no_deformation_model(nshm: NSHMDB) -> None:
     assert slab["slab_rate_model"] == "uniform"
     assert slab["slab_depth_surfaces"] == 1
     assert pd.isna(slab["deformation_model"])
-    assert pd.isna(slab["deformation_model_nshm_id"])
 
 
-def test_branches_hikurangi_deformation_model_ids(nshm: NSHMDB) -> None:
+def test_branches_hikurangi(nshm: NSHMDB) -> None:
     hik = nshm.branches("hikurangi").set_index("nshm_tag")
-    assert list(hik.loc[list(HIK_TAGS), "deformation_model_nshm_id"]) == [
-        "GEOD",
-        "HIK_B",
-    ]
+    assert list(hik.loc[list(HIK_TAGS), "deformation_model"]) == ["TL", "TL"]
     assert list(hik.loc[list(HIK_TAGS), "weight"]) == [0.6, 0.4]
 
 
@@ -179,16 +169,20 @@ def test_ruptures_mean(nshm: NSHMDB) -> None:
     assert list(ruptures["rate"]) == pytest.approx([1e-3, 1.5e-4, 1e-3])
 
 
-def test_ruptures_mean_equals_view(nshm: NSHMDB) -> None:
-    view = dict(
-        view_rates(
+def test_ruptures_mean_equals_sql(nshm: NSHMDB) -> None:
+    sql = dict(
+        sql_rows(
             nshm,
-            """SELECT rupture.nshm_id, mean_rupture_rate.rate FROM mean_rupture_rate
-            JOIN rupture USING (rupture_id) WHERE rupture.component_id = 1""",
+            """SELECT rupture.nshm_id, SUM(branch.weight * rupture_rate.rate)
+            FROM rupture_rate
+            JOIN branch USING (branch_id)
+            JOIN rupture USING (rupture_id)
+            WHERE rupture.component_id = 1
+            GROUP BY rupture.rupture_id""",
         )
     )
     api = nshm.ruptures("crustal").set_index("nshm_id")["rate"].to_dict()
-    assert api == pytest.approx(view)
+    assert api == pytest.approx(sql)
 
 
 @pytest.mark.parametrize(
@@ -362,14 +356,14 @@ def test_point_source(nshm: NSHMDB) -> None:
         0.0,
         40.0,
     )
-    assert source.magnitude_scaling_relation == "PointMSR"
-    assert source.rupture_aspect_ratio == 1.0
     assert source.nodal_planes.to_dict("records") == [
         {"strike": 18.0, "dip": 75.0, "rake": 165.0, "weight": 1.0}
     ]
     assert source.hypocentre_depths.to_dict("records") == [
         {"depth": 5.0, "weight": 1.0}
     ]
+    assert source.dispersion == 1.0
+    assert nshm.point_source("crustal", "cru000002").dispersion is None
 
 
 def test_point_source_unknown(nshm: NSHMDB) -> None:
@@ -387,10 +381,11 @@ def test_point_sources(nshm: NSHMDB) -> None:
         "lat",
         "upper_seismogenic_depth",
         "lower_seismogenic_depth",
-        "magnitude_scaling_relation",
-        "rupture_aspect_ratio",
+        "dispersion",
     ]
     assert list(sources["nshm_id"]) == ["cru000001", "cru000002"]
+    assert sources["dispersion"].iloc[0] == 1.0
+    assert pd.isna(sources["dispersion"].iloc[1])
     assert list(nshm.point_sources("slab")["nshm_id"]) == ["slab000001"]
 
 
@@ -414,17 +409,25 @@ def test_mfds_mean(nshm: NSHMDB) -> None:
     )
 
 
-def test_mfds_mean_equals_view(nshm: NSHMDB) -> None:
-    view = {
+def test_mfds_mean_equals_sql(nshm: NSHMDB) -> None:
+    # Branches share rate sets: the SQL sums the branch weights of a rate set once.
+    sql = {
         (nshm_id, round(magnitude, 6)): rate
-        for nshm_id, magnitude, rate in view_rates(
+        for nshm_id, magnitude, rate in sql_rows(
             nshm,
-            """SELECT point_source.nshm_id, mean_mfd_bin.magnitude, mean_mfd_bin.rate
-            FROM mean_mfd_bin JOIN point_source USING (point_source_id)
-            WHERE point_source.component_id = 1""",
+            """SELECT point_source.nshm_id, mfd_bin.magnitude,
+                SUM(rate_set.weight * mfd_bin.rate)
+            FROM mfd_bin
+            JOIN (
+                SELECT point_source_rate_set_id, SUM(weight) AS weight
+                FROM branch GROUP BY point_source_rate_set_id
+            ) AS rate_set USING (point_source_rate_set_id)
+            JOIN point_source USING (point_source_id)
+            WHERE point_source.component_id = 1
+            GROUP BY point_source.point_source_id, mfd_bin.magnitude""",
         )
     }
-    assert mfd_dict(nshm.mfds("crustal")) == pytest.approx(view)
+    assert mfd_dict(nshm.mfds("crustal")) == pytest.approx(sql)
 
 
 @pytest.mark.parametrize(

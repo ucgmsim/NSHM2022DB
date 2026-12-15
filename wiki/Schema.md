@@ -7,32 +7,25 @@ This page defines the tables of the database. It uses the terms in [Terminology]
 - **Names:** table and column names are the code names from [Terminology](Terminology.md). Table names are singular.
 - **Keys:** each table has an integer key `<table>_id`, assigned at build time. It changes on rebuild. Do not use it outside the database.
 - **NSHM IDs:** `nshm_id` is the ID in the NSHM files. It is unique in a component. Use it to refer to an object from outside the database.
-- **Units:** depths, lengths and areas in km and km². Angles in degrees. Slip rates in mm/yr. Rates are annual rates (1/yr). Magnitudes are Mw.
+- **Units:** depths, lengths and areas in km and km². Angles in degrees. Rates are annual rates (1/yr). Magnitudes are Mw.
 - **Zero rates:** a rate of zero is not stored. A missing rate row means a rate of zero. A rupture that has a zero rate in all branches is not stored.
 - **Nullable columns:** a column is `NULL` only where the value does not apply (for example `time_dependent` for a hikurangi branch). The column tables below mark these.
 
 ## 2. Overview
 
-Sixteen tables in four groups:
+Eleven tables in four groups:
 
-1. **Logic tree:** `component`, `branch`, `coupled_branch`, `deformation_model`, `fault_rate_set`, `point_source_rate_set`.
+1. **Logic tree:** `component`, `branch`.
 2. **Fault source geometry:** `fault`, `fault_section`, `rupture`, `rupture_section`.
 3. **Point source geometry:** `point_source`, `nodal_plane`, `hypocentre_depth`.
-4. **Rates:** `slip_rate`, `rupture_rate`, `mfd_bin`, `negative_binomial_occurrence`.
+4. **Rates:** `rupture_rate`, `mfd_bin`.
 
-A `metadata` key-value table holds the build information. Three views give the weighted mean rates and the logic tree paths (section 8). The metadata table and the views are not in the diagrams.
+A `metadata` key-value table holds the build information. One view, `logic_tree_path`, gives the logic tree paths (section 8). The metadata table and the view are not in the diagrams.
 
 ```mermaid
 erDiagram
     component ||--|{ branch : "has"
-    component ||--o{ deformation_model : "has"
-    component ||--o{ fault_rate_set : "has"
-    component ||--|{ point_source_rate_set : "has"
-    branch ||--o| coupled_branch : "primary"
-    branch ||--o| coupled_branch : "secondary"
-    branch }o--o| deformation_model : "uses"
-    branch |o--o| fault_rate_set : "uses"
-    branch }|--|| point_source_rate_set : "uses"
+    branch |o--o| branch : "coupled"
 
     component ||--o{ fault : "has"
     component ||--o{ rupture : "has"
@@ -44,14 +37,9 @@ erDiagram
     point_source ||--|{ nodal_plane : "has"
     point_source ||--|{ hypocentre_depth : "has"
 
-    deformation_model ||--|{ slip_rate : "gives"
-    fault_section ||--|{ slip_rate : "has"
-    fault_rate_set ||--|{ rupture_rate : "gives"
+    branch ||--o{ rupture_rate : "gives"
     rupture ||--|{ rupture_rate : "has"
-    point_source_rate_set ||--|{ mfd_bin : "gives"
     point_source ||--o{ mfd_bin : "has"
-    point_source_rate_set ||--o{ negative_binomial_occurrence : "gives"
-    point_source ||--o{ negative_binomial_occurrence : "has"
 ```
 
 ## 3. Logic tree
@@ -59,28 +47,19 @@ erDiagram
 ```mermaid
 erDiagram
     component ||--|{ branch : "has"
-    component ||--o{ deformation_model : "has"
-    component ||--o{ fault_rate_set : "has"
-    component ||--|{ point_source_rate_set : "has"
-    branch ||--o| coupled_branch : "primary"
-    branch ||--o| coupled_branch : "secondary"
-    branch }o--o| deformation_model : "uses"
-    branch |o--o| fault_rate_set : "uses"
-    branch }|--|| point_source_rate_set : "uses"
+    branch |o--o| branch : "coupled"
 
     component {
         INTEGER component_id PK
         TEXT name UK "crustal, hikurangi, puysegur, slab"
         TEXT tectonic_region_type
-        TEXT rupture_set_toshi_id "NULL for slab"
     }
     branch {
         INTEGER branch_id PK
         INTEGER component_id FK
         REAL weight
-        INTEGER deformation_model_id FK "NULL for slab"
-        INTEGER fault_rate_set_id FK "NULL for slab"
-        INTEGER point_source_rate_set_id FK
+        TEXT deformation_model "NULL for slab"
+        INTEGER point_source_rate_set_id "shared by branches"
         INTEGER time_dependent "crustal only, 0 or 1"
         REAL b_value "NULL for slab"
         REAL m5_rate "NULL for slab"
@@ -89,26 +68,7 @@ erDiagram
         TEXT slab_rate_model "slab only"
         INTEGER slab_depth_surfaces "slab only"
         TEXT nshm_tag UK "provenance"
-    }
-    coupled_branch {
-        INTEGER primary_branch_id PK, FK "hikurangi"
-        INTEGER secondary_branch_id FK "puysegur"
-    }
-    deformation_model {
-        INTEGER deformation_model_id PK
-        INTEGER component_id FK
-        TEXT nshm_id UK "OpenSHA name"
-        TEXT name "tag name: geologic, geodetic, TL, 0.7"
-    }
-    fault_rate_set {
-        INTEGER fault_rate_set_id PK
-        INTEGER component_id FK
-        TEXT toshi_id UK "inversion solution"
-    }
-    point_source_rate_set {
-        INTEGER point_source_rate_set_id PK
-        INTEGER component_id FK
-        TEXT toshi_id UK "NRML file"
+        INTEGER coupled_branch_id FK "hikurangi only"
     }
 ```
 
@@ -121,7 +81,6 @@ One row per component. 4 rows.
 | `component_id` | INTEGER PK | |
 | `name` | TEXT UNIQUE | `crustal`, `hikurangi`, `puysegur` or `slab`. |
 | `tectonic_region_type` | TEXT | The OpenQuake tectonic region type, for example `Active Shallow Crust`. |
-| `rupture_set_toshi_id` | TEXT NULL | The Toshi ID of the rupture set. `NULL` for `slab`. |
 
 ### `branch`
 
@@ -132,44 +91,18 @@ One row per branch. 49 rows. The branch parameters are columns, so that you can 
 | `branch_id` | INTEGER PK | |
 | `component_id` | INTEGER FK | |
 | `weight` | REAL | The weights of the branches of a component sum to 1. |
-| `deformation_model_id` | INTEGER FK NULL | `NULL` for `slab`. |
-| `fault_rate_set_id` | INTEGER FK NULL, UNIQUE | `NULL` for `slab`. Unique: no two branches share a fault rate set. |
-| `point_source_rate_set_id` | INTEGER FK | Several branches can share one. |
+| `deformation_model` | TEXT NULL | The deformation model name in the NSHM branch tag: `geologic`, `geodetic`, `TL` or `0.7`. `NULL` for `slab`. |
+| `point_source_rate_set_id` | INTEGER | Identifies the point source rate set of the branch: the MFDs from one NRML point source file. It has no table and no foreign key. `mfd_bin` holds the rows of the set. Several branches share one, because the MFDs depend only on `b_value`, `m5_rate` and `rate_scaling`. |
 | `time_dependent` | INTEGER NULL | 1 or 0. `crustal` only. |
 | `b_value`, `m5_rate`, `scaling_constant`, `rate_scaling` | REAL NULL | `NULL` for `slab`. |
 | `slab_rate_model` | TEXT NULL | `slab` only. |
 | `slab_depth_surfaces` | INTEGER NULL | `slab` only. |
 | `nshm_tag` | TEXT | The NSHM branch tag, for example `[dmgeodetic, tdFalse, bN[0.823, 2.7], C4.2, s0.66]`. Unique in a component. Provenance only. |
+| `coupled_branch_id` | INTEGER FK NULL | `hikurangi` only: the puysegur branch with the same `rate_scaling` rank. `NULL` for all other branches. The path weight uses the hikurangi weight only. See section 3.2 of [Structure](Structure.md). |
 
-### `coupled_branch`
+### Point source rate set
 
-The coupling of the hikurangi and puysegur branches. One row per hikurangi branch, with the puysegur branch that has the same `rate_scaling` rank. 9 rows. See section 3.2 of [Structure](Structure.md).
-
-| Column | Type | Description |
-|---|---|---|
-| `primary_branch_id` | INTEGER PK, FK | The hikurangi branch. Its weight is the weight of the pair. |
-| `secondary_branch_id` | INTEGER FK | The puysegur branch. Its weight is not used in a path. |
-
-### `deformation_model`
-
-One row per deformation model that an inversion used. 5 rows: 2 crustal, 2 hikurangi, 1 puysegur.
-
-| Column | Type | Description |
-|---|---|---|
-| `deformation_model_id` | INTEGER PK | |
-| `component_id` | INTEGER FK | |
-| `nshm_id` | TEXT | The OpenSHA deformation model name in the solution file (`NZSHM22_DeformationModel` in `ruptures/logic_tree_branch.json`), for example `SBD_0_2A_HKR_MMIN7PT5_EXP_LTP2B`. Unique in a component. |
-| `name` | TEXT | The name in the NSHM branch tag: `geologic`, `geodetic`, `TL` or `0.7`. Not unique: the two hikurangi deformation models are both `TL`. |
-
-### `fault_rate_set` and `point_source_rate_set`
-
-One row per rate set. 48 fault rate sets (36 + 9 + 3) and 22 point source rate sets (9 + 9 + 3 + 1).
-
-| Column | Type | Description |
-|---|---|---|
-| `fault_rate_set_id` or `point_source_rate_set_id` | INTEGER PK | |
-| `component_id` | INTEGER FK | |
-| `toshi_id` | TEXT UNIQUE | The Toshi ID of the file that the rates come from. |
+A point source rate set is the MFDs of all point sources of a component, from one NRML point source file. It has no table. The column `point_source_rate_set_id` of `branch` and of `mfd_bin` identifies it. The build assigns the IDs, and they are unique across all components. There are 22 point source rate sets (9 crustal, 9 hikurangi, 3 puysegur, 1 slab). Several branches can share one. Thus the MFDs are stored once per file, not once per branch.
 
 ## 4. Fault source geometry
 
@@ -198,8 +131,6 @@ erDiagram
         REAL rake
         REAL upper_depth "km"
         REAL lower_depth "km"
-        REAL aseismic_slip_factor
-        REAL coupling_coefficient
     }
     rupture {
         INTEGER rupture_id PK
@@ -241,8 +172,6 @@ The geometry as the NSHM defines it. The read API builds planes from it.
 | `dip_direction` | REAL NULL | Degrees. `NULL` where the NSHM file has none (hikurangi). |
 | `rake` | REAL | Degrees. |
 | `upper_depth`, `lower_depth` | REAL | km. |
-| `aseismic_slip_factor` | REAL | The fraction of the slip that is aseismic. |
-| `coupling_coefficient` | REAL | |
 
 ### `rupture` and `rupture_section`
 
@@ -253,7 +182,7 @@ The geometry as the NSHM defines it. The read API builds planes from it.
 | `nshm_id` | INTEGER | `Rupture Index`. Unique in a component. |
 | `magnitude` | REAL | Mw. |
 | `rake` | REAL | Degrees. |
-| `area` | REAL | km². |
+| `area` | REAL | km². The area in the NSHM file. It includes the reduction for aseismic slip. |
 | `length` | REAL | km. |
 
 `rupture_section` lists the fault sections of a rupture. `position` is the order in the NSHM file, from 0. The primary key is (`rupture_id`, `position`).
@@ -274,8 +203,7 @@ erDiagram
         REAL lat
         REAL upper_seismogenic_depth "km"
         REAL lower_seismogenic_depth "km"
-        TEXT magnitude_scaling_relation
-        REAL rupture_aspect_ratio
+        REAL dispersion "NULL: Poisson"
     }
     nodal_plane {
         INTEGER point_source_id PK, FK
@@ -300,8 +228,7 @@ erDiagram
 | `nshm_id` | TEXT | The source `id` in the NRML file. Unique in a component. |
 | `lon`, `lat` | REAL | Degrees, as in the file. Some slab point sources east of 180° have `lon` < 0. |
 | `upper_seismogenic_depth`, `lower_seismogenic_depth` | REAL | km. |
-| `magnitude_scaling_relation` | TEXT | The OpenQuake name, for example `CScalingMSR.C=4.2`. |
-| `rupture_aspect_ratio` | REAL | |
+| `dispersion` | REAL NULL | The dispersion of the negative binomial occurrence model (OpenQuake `alpha`). Must be > 0. `NULL` means the point source is Poisson. Only crustal point sources have a value. It is the same in all NRML files. |
 
 ### `nodal_plane` and `hypocentre_depth`
 
@@ -311,46 +238,27 @@ The weights of each point source sum to 1. The primary keys are (`point_source_i
 
 ```mermaid
 erDiagram
-    deformation_model ||--|{ slip_rate : "gives"
-    fault_section ||--|{ slip_rate : "has"
-    fault_rate_set ||--|{ rupture_rate : "gives"
+    branch ||--o{ rupture_rate : "gives"
     rupture ||--|{ rupture_rate : "has"
-    point_source_rate_set ||--|{ mfd_bin : "gives"
     point_source ||--o{ mfd_bin : "has"
-    point_source_rate_set ||--o{ negative_binomial_occurrence : "gives"
-    point_source ||--o{ negative_binomial_occurrence : "has"
 
-    slip_rate {
-        INTEGER deformation_model_id PK, FK
-        INTEGER fault_section_id PK, FK
-        REAL slip_rate "mm/yr"
-        REAL slip_rate_std "mm/yr"
-    }
     rupture_rate {
-        INTEGER fault_rate_set_id PK, FK
+        INTEGER branch_id PK, FK
         INTEGER rupture_id PK, FK
         REAL rate "> 0"
     }
     mfd_bin {
-        INTEGER point_source_rate_set_id PK, FK
+        INTEGER point_source_rate_set_id PK "one per NRML file"
         INTEGER point_source_id PK, FK
         REAL magnitude PK "bin centre"
         REAL rate "> 0"
-    }
-    negative_binomial_occurrence {
-        INTEGER point_source_rate_set_id PK, FK
-        INTEGER point_source_id PK, FK
-        REAL dispersion
-        REAL mean_rate
     }
 ```
 
 | Table | Primary key | Values | Notes |
 |---|---|---|---|
-| `slip_rate` | (`deformation_model_id`, `fault_section_id`) | `slip_rate`, `slip_rate_std` | One row per fault section and deformation model. The build checks that all fault rate sets of a deformation model have the same slip rates. |
-| `rupture_rate` | (`fault_rate_set_id`, `rupture_id`) | `rate` | Only rates > 0. |
-| `mfd_bin` | (`point_source_rate_set_id`, `point_source_id`, `magnitude`) | `rate` | `magnitude` is the bin centre. Only rates > 0. Gutenberg-Richter MFDs (slab) are converted to bins of width `metadata.mfd_bin_width`. |
-| `negative_binomial_occurrence` | (`point_source_rate_set_id`, `point_source_id`) | `dispersion`, `mean_rate` | A point source without a row is Poisson in that rate set. |
+| `rupture_rate` | (`branch_id`, `rupture_id`) | `rate` | One row per branch and rupture. Only rates > 0. |
+| `mfd_bin` | (`point_source_rate_set_id`, `point_source_id`, `magnitude`) | `rate` | `point_source_rate_set_id` identifies the point source rate set (no foreign key). `magnitude` is the bin centre. Only rates > 0. Gutenberg-Richter MFDs (slab) are converted to bins of width `metadata.mfd_bin_width`. |
 
 ## 7. Metadata
 
@@ -365,11 +273,7 @@ erDiagram
 
 | View | Columns | Content |
 |---|---|---|
-| `mean_rupture_rate` | `rupture_id`, `rate` | The weighted mean rate of each rupture over the branches of its component: the sum of `branch.weight` × `rate`. A missing rate counts as zero. |
-| `mean_mfd_bin` | `point_source_id`, `magnitude`, `rate` | The weighted mean MFD of each point source, in the same way. |
 | `logic_tree_path` | `crustal_branch_id`, `hikurangi_branch_id`, `puysegur_branch_id`, `slab_branch_id`, `weight` | One row per logic tree path (324 rows). The weight is the product of the crustal, hikurangi and slab branch weights. |
-
-SQLite computes a view when you query it. A query on all crustal point sources of `mean_mfd_bin` takes about 2 s. Filter on `point_source_id` with a constant value to read one point source quickly.
 
 ## 9. Indexes
 
@@ -392,21 +296,40 @@ The rupture rates of one branch:
 
 ```sql
 SELECT r.nshm_id, r.magnitude, rr.rate
-FROM branch b
-JOIN rupture_rate rr USING (fault_rate_set_id)
+FROM rupture_rate rr
 JOIN rupture r USING (rupture_id)
-WHERE b.branch_id = :branch_id;
+WHERE rr.branch_id = :branch_id;
 ```
 
-The weighted mean rate of each crustal rupture:
+The weighted mean rate of each crustal rupture. A missing rate counts as zero, so the sum over the rows that exist is the mean:
 
 ```sql
-SELECT r.nshm_id, r.magnitude, m.rate
-FROM rupture r
-JOIN component c USING (component_id)
-JOIN mean_rupture_rate m USING (rupture_id)
-WHERE c.name = 'crustal';
+SELECT r.nshm_id, r.magnitude, SUM(b.weight * rr.rate) AS rate
+FROM rupture_rate rr
+JOIN branch b USING (branch_id)
+JOIN rupture r USING (rupture_id)
+JOIN component c ON c.component_id = r.component_id
+WHERE c.name = 'crustal'
+GROUP BY r.rupture_id;
 ```
+
+The weighted mean MFD of each crustal point source. Several branches share one point source rate set. Sum the branch weights of each rate set first, then multiply by the rate:
+
+```sql
+SELECT ps.nshm_id, m.magnitude, SUM(w.weight * m.rate) AS rate
+FROM mfd_bin m
+JOIN (
+    SELECT point_source_rate_set_id, SUM(weight) AS weight
+    FROM branch
+    GROUP BY point_source_rate_set_id
+) AS w USING (point_source_rate_set_id)
+JOIN point_source ps USING (point_source_id)
+JOIN component c ON c.component_id = ps.component_id
+WHERE c.name = 'crustal'
+GROUP BY ps.point_source_id, m.magnitude;
+```
+
+Filter on `ps.nshm_id` to read one point source quickly. The query on all crustal point sources takes a few seconds.
 
 The MFD of each point source in the crustal branches with `b_value` 0.959:
 
@@ -432,14 +355,11 @@ The counts of the NSHM v1.0.4 database. The database file is about 140 MB.
 | Table | Rows |
 |---|---|
 | `branch` | 49 (36 crustal, 9 hikurangi, 3 puysegur, 1 slab) |
-| `deformation_model` | 5 |
 | `fault_section` | 3,048 |
 | `rupture` | 7,162 (3,884 crustal, 1,645 hikurangi, 1,633 puysegur) |
 | `rupture_section` | 292,033 |
 | `rupture_rate` | 48,750 |
-| `slip_rate` | 5,825 |
 | `point_source` | 33,053 |
 | `nodal_plane` | 58,297 |
 | `hypocentre_depth` | 86,177 |
 | `mfd_bin` | 2,423,960 |
-| `negative_binomial_occurrence` | 101,358 |

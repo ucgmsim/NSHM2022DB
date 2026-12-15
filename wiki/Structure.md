@@ -107,7 +107,7 @@ The coupling by rank and the 324 paths are from DiCaprio et al. (2024, p. 126) a
 
 The rule is necessary: with coupling, the 9 hikurangi-puysegur pairs must have weights that sum to 1. The product of the two weights sums to about 0.38. The hikurangi weight alone sums to 1 and keeps the hikurangi weights unchanged.
 
-The database does not store paths. The view `logic_tree_path` builds them from the branches and the coupling rule.
+The database does not store paths. Each hikurangi branch holds the puysegur branch of the pair in `branch.coupled_branch_id`. The view `logic_tree_path` builds the paths from the branches and this column.
 
 ## 4. Fault sources
 
@@ -127,17 +127,7 @@ The fault section geometry (trace, dip, dip direction, upper and lower depth, ra
 
 ### 4.2 Values that change between branches
 
-```mermaid
-flowchart LR
-    DM[Deformation model] -- "slip rate of<br/>each fault section" --> FS[Fault section]
-    B[Branch] -- "uses 1" --> DM
-    B -- "uses 1" --> FRS[Fault rate set]
-    FRS -- "rate of<br/>each rupture" --> R[Rupture]
-```
-
-- **Slip rates** depend only on the deformation model. All branches with the same deformation model have the same slip rates. Crustal has two deformation models, hikurangi two and puysegur one.
-- **Hikurangi deformation models:** the NSHM tag gives all hikurangi branches the deformation model `TL`. The solution files show two: `SBD_0_2A_HKR_MMIN7PT5_EXP_LTP2B` for `b_value` 0.95, and `SBD_0_2A_HKR_MMIN7PT5_EXP_LTP3B` for `b_value` 1.097 and 1.241. Their slip rates differ by a factor of 0.36 to 3.1. The database follows the solution files. Thus a deformation model is identified by its name in the solution file, not by the tag.
-- **Rupture rates** depend on all varying branch parameters. Each branch has its own fault rate set. No two branches share one.
+- **Rupture rates** depend on all varying branch parameters. Each branch has its own rupture rates. No two branches share them.
 - A rupture rate of zero means that the rupture does not occur in that branch. Most ruptures have a zero rate in most branches.
 
 ## 5. Point sources
@@ -150,7 +140,7 @@ flowchart LR
     PS -- "1 to many,<br/>weights sum to 1" --> HD[Hypocentre depth]
 ```
 
-A point source has a location, a seismogenic depth range, a magnitude scaling relation and a rupture aspect ratio. It has a distribution of nodal planes and a distribution of hypocentre depths. All of these are the same in all branches of a component.
+A point source has a location and a seismogenic depth range. It has a distribution of nodal planes and a distribution of hypocentre depths. It can have a dispersion (the negative binomial occurrence model). All of these are the same in all branches of a component.
 
 ### 5.2 Values that change between branches
 
@@ -158,11 +148,10 @@ A point source has a location, a seismogenic depth range, a magnitude scaling re
 flowchart LR
     B[Branch] -- "uses 1" --> PRS[Point source rate set]
     PRS -- "MFD of<br/>each point source" --> PS[Point source]
-    PRS -- "occurrence model of<br/>each point source" --> PS
 ```
 
 - **MFDs** depend only on `b_value`, `m5_rate` and `rate_scaling`. They do not depend on `deformation_model` or `time_dependent`. Thus several branches share one point source rate set.
-- **Occurrence model:** a point source is Poisson, unless its rate set gives it a negative binomial occurrence model. Only crustal point sources have negative binomial occurrence models.
+- **Occurrence model:** a point source is Poisson, unless it has a dispersion. Then it has a negative binomial occurrence model. The dispersion is the same in all branches. Only crustal point sources have a dispersion.
 
 | Component | Branches | Point source rate sets | Branches per rate set |
 |---|---|---|---|
@@ -175,7 +164,6 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    DM[deformation_model] --> SR[Slip rates]
     DM --> RR[Rupture rates]
     TD[time_dependent] --> RR
     BN["b_value, m5_rate"] --> RR
@@ -209,21 +197,17 @@ flowchart TB
     end
 
     subgraph RV[Rates]
-        DM[Deformation model] -- slip rate --> FS
-        FRS[Fault rate set] -- rupture rate --> RU
-        PRS[Point source rate set] -- "MFD, occurrence model" --> PS
+        PRS[Point source rate set] -- "MFD" --> PS
     end
 
     COMP --> FA
     COMP --> RU
     COMP --> PS
-    COMP --> DM
-    BR -- "1" --> DM
-    BR -- "1" --> FRS
+    BR -- "rupture rate" --> RU
     BR -- "1" --> PRS
 ```
 
-Every object in the geometry and in the rates belongs to one component. A branch links to one deformation model, one fault rate set and one point source rate set (`slab` branches: point source rate set only).
+Every object in the geometry and in the rates belongs to one component. A branch has one point source rate set, identified by `point_source_rate_set_id`. The rupture rates belong to the branch.
 
 ## 8. The rate of a branch and of a path
 

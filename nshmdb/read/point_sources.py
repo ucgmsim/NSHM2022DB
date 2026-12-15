@@ -21,14 +21,13 @@ class PointSource:
         The location, in degrees.
     upper_seismogenic_depth, lower_seismogenic_depth : float
         The seismogenic depth range, in km.
-    magnitude_scaling_relation : str
-        The OpenQuake magnitude scaling relation.
-    rupture_aspect_ratio : float
-        The length to width ratio of the ruptures.
     nodal_planes : pd.DataFrame
         The columns ``strike``, ``dip``, ``rake`` and ``weight``.
     hypocentre_depths : pd.DataFrame
         The columns ``depth`` (km) and ``weight``.
+    dispersion : float or None
+        The dispersion of the negative binomial occurrence model. None means
+        the point source is Poisson.
     """
 
     component: str
@@ -37,10 +36,9 @@ class PointSource:
     lat: float
     upper_seismogenic_depth: float
     lower_seismogenic_depth: float
-    magnitude_scaling_relation: str
-    rupture_aspect_ratio: float
     nodal_planes: pd.DataFrame
     hypocentre_depths: pd.DataFrame
+    dispersion: float | None
 
 
 class PointSourceReader(connection.Connection):
@@ -69,7 +67,7 @@ class PointSourceReader(connection.Connection):
         row = self.connection.execute(
             """SELECT point_source.point_source_id, point_source.lon, point_source.lat,
                 point_source.upper_seismogenic_depth, point_source.lower_seismogenic_depth,
-                point_source.magnitude_scaling_relation, point_source.rupture_aspect_ratio
+                point_source.dispersion
             FROM point_source
             JOIN component USING (component_id)
             WHERE component.name = ? AND point_source.nshm_id = ?""",
@@ -84,8 +82,6 @@ class PointSourceReader(connection.Connection):
             row["lat"],
             row["upper_seismogenic_depth"],
             row["lower_seismogenic_depth"],
-            row["magnitude_scaling_relation"],
-            row["rupture_aspect_ratio"],
             self._frame(
                 """SELECT strike, dip, rake, weight FROM nodal_plane
                 WHERE point_source_id = :id ORDER BY strike, dip, rake""",
@@ -96,6 +92,7 @@ class PointSourceReader(connection.Connection):
                 WHERE point_source_id = :id ORDER BY depth""",
                 id=row["point_source_id"],
             ),
+            row["dispersion"],
         )
 
     def point_sources(self, component: str) -> pd.DataFrame:
@@ -110,13 +107,13 @@ class PointSourceReader(connection.Connection):
         -------
         pd.DataFrame
             One row per point source, with the columns ``nshm_id``, ``lon``,
-            ``lat``, ``upper_seismogenic_depth``, ``lower_seismogenic_depth``,
-            ``magnitude_scaling_relation`` and ``rupture_aspect_ratio``.
+            ``lat``, ``upper_seismogenic_depth``, ``lower_seismogenic_depth`` and
+            ``dispersion`` (None for a Poisson point source).
         """
         return self._frame(
             """SELECT point_source.nshm_id, point_source.lon, point_source.lat,
                 point_source.upper_seismogenic_depth, point_source.lower_seismogenic_depth,
-                point_source.magnitude_scaling_relation, point_source.rupture_aspect_ratio
+                point_source.dispersion
             FROM point_source
             JOIN component USING (component_id)
             WHERE component.name = :component

@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+# Slip rates differ between deformation models, so they are not part of the geometry.
 SLIP_RATE_KEYS = ("SlipRate", "SlipRateStdDev")
 
 
@@ -21,7 +22,7 @@ def insert_fault_sources(
     branches: list[dict[str, Any]],
     solutions: Iterator[bytes],
     rake: float | None = None,
-) -> tuple[dict[str, int], dict[str, int]]:
+) -> None:
     """Insert the fault source geometry and rates of a component.
 
     Parameters
@@ -32,27 +33,19 @@ def insert_fault_sources(
         Component key.
     branches : list[dict[str, Any]]
         The Weka branches of the component, each with its parsed
-        ``parameters`` and its ``inversion`` source.
+        ``parameters``, its ``inversion`` source and its ``branch_id``.
     solutions : Iterator[bytes]
         The inversion solution zips, in the order of `branches`.
     rake : float | None
         If given, the rake of every fault section and rupture, in place of
         the rakes in the solution files.
 
-    Returns
-    -------
-    tuple[dict[str, int], dict[str, int]]
-        Branch tag to deformation model key, and branch tag to fault rate set key.
-
     Raises
     ------
     ValueError
-        If the geometry or the slip rates differ where they must be the same.
+        If the geometry differs between the solution files, or a solution file is
+        inconsistent.
     """
-    deformation_model_ids: dict[str, int] = {}
-    branch_deformation_model_ids: dict[str, int] = {}
-    fault_rate_set_ids: dict[str, int] = {}
-    slip_rates: dict[int, np.ndarray] = {}
     rates: dict[int, np.ndarray] = {}
     reference_hash, reference = None, b""
 
@@ -84,45 +77,12 @@ def insert_fault_sources(
             elif geometry_hash.digest() != reference_hash:
                 raise ValueError(f"Fault geometry differs in branch {branch['tag']}")
 
-            # The deformation model that the inversion used. The NSHM tag can give
-            # the same name to different deformation models (hikurangi).
-            nshm_id = next(
-                level["value"]["name"]
-                for level in json.loads(
-                    archive.read("ruptures/logic_tree_branch.json")
-                )["values"]
-                if level["level"]["name"] == "NZSHM22_DeformationModel"
-            )
-            if nshm_id not in deformation_model_ids:
-                deformation_model_ids[nshm_id] = db.execute(
-                    "INSERT INTO deformation_model (component_id, nshm_id, name) VALUES (?, ?, ?) RETURNING deformation_model_id",
-                    (component_id, nshm_id, branch["parameters"]["deformation_model"]),
-                ).fetchone()[0]
-            deformation_model_id = deformation_model_ids[nshm_id]
-            branch_deformation_model_ids[branch["tag"]] = deformation_model_id
-            section_slip_rates = np.array(
-                [[f["properties"][k] for k in SLIP_RATE_KEYS] for f in features]
-            )
-            if deformation_model_id not in slip_rates:
-                slip_rates[deformation_model_id] = section_slip_rates
-            elif not np.array_equal(
-                slip_rates[deformation_model_id], section_slip_rates
-            ):
-                raise ValueError(
-                    f"Slip rates of deformation model {nshm_id} differ in branch {branch['tag']}"
-                )
-
-            fault_rate_set_id = db.execute(
-                "INSERT INTO fault_rate_set (component_id, toshi_id) VALUES (?, ?) RETURNING fault_rate_set_id",
-                (component_id, branch["inversion"]["inversion_id"]),
-            ).fetchone()[0]
-            fault_rate_set_ids[branch["tag"]] = fault_rate_set_id
             rupture_rates = pd.read_csv(archive.open("solution/rates.csv"))
             if not np.array_equal(
                 rupture_rates["Rupture Index"], np.arange(len(rupture_rates))
             ):
                 raise ValueError("rates.csv is not in rupture index order")
-            rates[fault_rate_set_id] = rupture_rates["Annual Rate"].to_numpy()
+            rates[branch["branch_id"]] = rupture_rates["Annual Rate"].to_numpy()
 
     with zipfile.ZipFile(io.BytesIO(reference)) as archive:
         features = json.loads(archive.read("ruptures/fault_sections.geojson"))[
@@ -131,7 +91,7 @@ def insert_fault_sources(
         properties = pd.read_csv(archive.open("ruptures/properties.csv"))
         indices = archive.read("ruptures/indices.csv").decode()
 
-    # Fault sections: the arrays above are in feature order, so feature i must be FaultID i.
+    # Fault sections: feature i must be FaultID i, as the section keys follow the feature order.
     if [f["properties"]["FaultID"] for f in features] != list(range(len(features))):
         raise ValueError("fault_sections.geojson is not in FaultID order")
     fault_ids = {}
@@ -146,7 +106,7 @@ def insert_fault_sources(
         "SELECT COALESCE(MAX(fault_section_id), 0) + 1 FROM fault_section"
     ).fetchone()[0]
     db.executemany(
-        "INSERT INTO fault_section VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO fault_section VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             (
                 first_section_id + i,
@@ -159,19 +119,9 @@ def insert_fault_sources(
                 p["Rake"] if rake is None else rake,
                 p["UpDepth"],
                 p["LowDepth"],
-                p["AseismicSlipFactor"],
-                p["CouplingCoeff"],
             )
             for i, f in enumerate(features)
             if (p := f["properties"])
-        ),
-    )
-    db.executemany(
-        "INSERT INTO slip_rate VALUES (?, ?, ?, ?)",
-        (
-            (deformation_model_id, first_section_id + i, float(rate), float(std))
-            for deformation_model_id, section_rates in slip_rates.items()
-            for i, (rate, std) in enumerate(section_rates)
         ),
     )
 
@@ -220,9 +170,8 @@ def insert_fault_sources(
     db.executemany(
         "INSERT INTO rupture_rate VALUES (?, ?, ?)",
         (
-            (fault_rate_set_id, int(rupture_ids[i]), float(set_rates[i]))
-            for fault_rate_set_id, set_rates in rates.items()
-            for i in np.flatnonzero(set_rates > 0)
+            (branch_id, int(rupture_ids[i]), float(branch_rates[i]))
+            for branch_id, branch_rates in rates.items()
+            for i in np.flatnonzero(branch_rates > 0)
         ),
     )
-    return branch_deformation_model_ids, fault_rate_set_ids

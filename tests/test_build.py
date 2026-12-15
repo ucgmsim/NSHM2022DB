@@ -37,7 +37,6 @@ def inversion_zip(
     rates: list[float],
     slip: tuple[float, ...] = (1.0, 2.0, 3.0),
     properties: str = PROPERTIES,
-    deformation_model: str = "GEOD",
 ) -> bytes:
     """Three fault sections (two faults) and four ruptures."""
     features = [
@@ -75,16 +74,6 @@ def inversion_zip(
             ),
             "ruptures/properties.csv": properties,
             "ruptures/indices.csv": INDICES,
-            "ruptures/logic_tree_branch.json": json.dumps(
-                {
-                    "values": [
-                        {
-                            "level": {"name": "NZSHM22_DeformationModel"},
-                            "value": {"name": deformation_model},
-                        }
-                    ]
-                }
-            ),
             "solution/rates.csv": "Rupture Index,Annual Rate\n"
             + "".join(f"{i},{r}\n" for i, r in enumerate(rates)),
         }
@@ -211,15 +200,10 @@ def files():
     return {
         "inv1": inversion_zip([1e-3, 0, 0, 2e-3]),
         "inv2": inversion_zip([1e-3, 0, 5e-4, 0]),
-        # A different deformation model: different slip rates.
-        "inv3": inversion_zip(
-            [1e-3, 0, 0, 0], slip=(4.0, 5.0, 6.0), deformation_model="GEOL"
-        ),
+        # A different deformation model: different slip rates, same geometry.
+        "inv3": inversion_zip([1e-3, 0, 0, 0], slip=(4.0, 5.0, 6.0)),
         "hik1": inversion_zip(simple_rates),
-        # The same tag deformation model name, but a different deformation model in the file.
-        "hik2": inversion_zip(
-            simple_rates, slip=(7.0, 8.0, 9.0), deformation_model="HIK_B"
-        ),
+        "hik2": inversion_zip(simple_rates, slip=(7.0, 8.0, 9.0)),
         "puy1": inversion_zip(simple_rates),
         "puy2": inversion_zip(simple_rates),
         "nrmlA": nrml_zip(
@@ -316,10 +300,11 @@ def test_build_ruptures(db: sqlite3.Connection) -> None:
     # inv1: ruptures 0, 3. inv2: ruptures 0, 2. inv3: rupture 0.
     assert db.execute(
         "SELECT r.nshm_id FROM rupture_rate rr JOIN rupture r USING (rupture_id) "
-        "JOIN fault_rate_set f USING (fault_rate_set_id) WHERE f.toshi_id = 'inv2' ORDER BY 1"
+        "JOIN branch b USING (branch_id) WHERE b.nshm_tag = ? ORDER BY 1",
+        (CRU_TAG_TD,),
     ).fetchall() == [(0,), (2,)]
     assert db.execute(
-        "SELECT COUNT(*) FROM rupture_rate JOIN fault_rate_set USING (fault_rate_set_id) WHERE toshi_id LIKE 'inv%'"
+        "SELECT COUNT(*) FROM rupture_rate JOIN branch USING (branch_id) WHERE component_id = 1"
     ).fetchone() == (5,)
     # m^2 to km^2 and m to km.
     assert db.execute(
@@ -354,53 +339,34 @@ def test_build_rupture_sections(db: sqlite3.Connection) -> None:
     )  # 2 faults in each of 3 components
 
 
-def test_build_slip_rates(db: sqlite3.Connection) -> None:
-    # Two crustal deformation models, 3 sections each. The two geodetic branches share one.
-    assert db.execute(
-        "SELECT name FROM deformation_model WHERE component_id = 1 ORDER BY name"
-    ).fetchall() == [
-        ("geodetic",),
-        ("geologic",),
-    ]
-    assert (
-        db.execute(
-            "SELECT COUNT(*) FROM slip_rate JOIN deformation_model USING (deformation_model_id) WHERE component_id = 1"
-        ).fetchone()[0]
-        == 6
-    )
-    assert db.execute(
-        "SELECT d.name, slip_rate FROM slip_rate JOIN deformation_model d USING (deformation_model_id) "
-        "JOIN fault_section USING (fault_section_id) WHERE d.component_id = 1 AND fault_section.nshm_id = 0 ORDER BY 1"
-    ).fetchall() == [("geodetic", 1.0), ("geologic", 4.0)]
-    assert (
-        db.execute("SELECT COUNT(*) FROM slip_rate").fetchone()[0] == 15
-    )  # crustal 2, hikurangi 2, puysegur 1 deformation models
-
-
 def test_build_point_sources(db: sqlite3.Connection) -> None:
     # Branches 1 and 2 share nrmlA.
     assert db.execute(
         "SELECT COUNT(*), COUNT(DISTINCT point_source_rate_set_id) FROM branch WHERE component_id = 1"
     ).fetchone() == (3, 2)
-    assert (
-        db.execute(
-            "SELECT COUNT(*) FROM point_source_rate_set WHERE toshi_id = 'nrmlA'"
-        ).fetchone()[0]
-        == 1
-    )
     # The zero bin (5.1) is not stored.
     assert db.execute(
-        "SELECT m.magnitude FROM mfd_bin m JOIN point_source_rate_set USING (point_source_rate_set_id) "
-        "JOIN point_source USING (point_source_id) WHERE toshi_id = 'nrmlA' AND nshm_id = 'cru000001' ORDER BY 1"
+        "SELECT m.magnitude FROM mfd_bin m JOIN point_source USING (point_source_id) "
+        "WHERE m.point_source_rate_set_id = (SELECT point_source_rate_set_id FROM branch WHERE nshm_tag = ?) AND nshm_id = 'cru000001' ORDER BY 1",
+        (CRU_TAG,),
     ).fetchall() == [(5.0,), (5.2,)]
     assert db.execute("SELECT COUNT(*) FROM mfd_bin WHERE rate <= 0").fetchone()[0] == 0
-    # Only the source with a tom has an occurrence row, in each of the two rate sets.
+    # Only the source with a tom has a dispersion. The others are Poisson.
     assert db.execute(
-        "SELECT nshm_id, COUNT(*) FROM negative_binomial_occurrence JOIN point_source USING (point_source_id) GROUP BY 1"
-    ).fetchall() == [("cru000001", 2)]
+        "SELECT nshm_id, dispersion FROM point_source WHERE component_id = 1 ORDER BY 1"
+    ).fetchall() == [("cru000001", 1.0), ("cru000002", None)]
     assert db.execute(
-        "SELECT dispersion, mean_rate FROM negative_binomial_occurrence"
-    ).fetchone() == (1.0, 1e-4)
+        "SELECT COUNT(*) FROM point_source WHERE component_id != 1 AND dispersion IS NOT NULL"
+    ).fetchone() == (0,)
+    # The rate set keys are unique across components.
+    assert (
+        db.execute(
+            "SELECT COUNT(DISTINCT point_source_rate_set_id) FROM branch"
+        ).fetchone()
+        == db.execute(
+            "SELECT COUNT(*) FROM (SELECT DISTINCT point_source_rate_set_id, component_id FROM branch)"
+        ).fetchone()
+    )
     # The slab Gutenberg-Richter MFD is binned.
     assert db.execute(
         "SELECT COUNT(*) FROM mfd_bin JOIN point_source USING (point_source_id) WHERE nshm_id = 'slab000001'"
@@ -410,7 +376,7 @@ def test_build_point_sources(db: sqlite3.Connection) -> None:
 def test_build_branch_columns(db: sqlite3.Connection) -> None:
     columns = (
         "time_dependent, b_value, m5_rate, scaling_constant, rate_scaling, slab_rate_model, slab_depth_surfaces, "
-        "deformation_model_id IS NULL, fault_rate_set_id IS NULL"
+        "deformation_model"
     )
 
     def row(tag: str) -> tuple:
@@ -418,7 +384,7 @@ def test_build_branch_columns(db: sqlite3.Connection) -> None:
             f"SELECT {columns} FROM branch WHERE nshm_tag = ?", (tag,)
         ).fetchone()
 
-    assert row(CRU_TAG) == (0, 0.823, 2.7, 4.2, 0.66, None, None, 0, 0)
+    assert row(CRU_TAG) == (0, 0.823, 2.7, 4.2, 0.66, None, None, "geodetic")
     assert row(CRU_TAG_TD)[0] == 1
     assert row("[dmTL, bN[0.95, 16.5], C4.0, s0.42]") == (
         None,
@@ -428,40 +394,25 @@ def test_build_branch_columns(db: sqlite3.Connection) -> None:
         0.42,
         None,
         None,
-        0,
-        0,
+        "TL",
     )
-    assert row("[runiform, d1]") == (None, None, None, None, None, "uniform", 1, 1, 1)
-    assert db.execute(
-        "SELECT rupture_set_toshi_id FROM component ORDER BY component_id"
-    ).fetchall() == [
-        ("rs_cru",),
-        ("rs_hik",),
-        ("rs_puy",),
-        (None,),
-    ]
+    assert row("[runiform, d1]") == (None, None, None, None, None, "uniform", 1, None)
 
 
 def test_build_coupled_branches(db: sqlite3.Connection) -> None:
     pairs = db.execute(
-        "SELECT p.rate_scaling, s.rate_scaling FROM coupled_branch c "
-        "JOIN branch p ON p.branch_id = c.primary_branch_id JOIN branch s ON s.branch_id = c.secondary_branch_id "
-        "ORDER BY 1"
+        "SELECT p.rate_scaling, s.rate_scaling FROM branch p "
+        "JOIN branch s ON s.branch_id = p.coupled_branch_id ORDER BY 1"
     ).fetchall()
     assert pairs == [(0.42, 0.28), (1.0, 1.0)]
+    components = db.execute(
+        "SELECT name FROM branch JOIN component USING (component_id) WHERE coupled_branch_id IS NOT NULL"
+    ).fetchall()
+    assert components == [("hikurangi",)] * 2
 
 
 def test_build_path_weights_sum_to_one(db: sqlite3.Connection) -> None:
-    path_query = """
-        SELECT cru.weight * hik.weight * slab.weight AS weight
-        FROM branch cru
-        JOIN component ccru ON ccru.component_id = cru.component_id AND ccru.name = 'crustal'
-        CROSS JOIN coupled_branch cb
-        JOIN branch hik ON hik.branch_id = cb.primary_branch_id
-        CROSS JOIN branch slab
-        JOIN component cslab ON cslab.component_id = slab.component_id AND cslab.name = 'slab'
-    """
-    weights = [w for (w,) in db.execute(path_query)]
+    weights = [w for (w,) in db.execute("SELECT weight FROM logic_tree_path")]
     assert len(weights) == 3 * 2
     assert sum(weights) == pytest.approx(1.0)
 
@@ -488,24 +439,14 @@ def test_geometry_mismatch_removes_db(run_build: Callable, tmp_path: Path) -> No
     assert not (tmp_path / "nshm.db").exists()
 
 
-def test_slip_rate_mismatch_in_deformation_model(run_build: Callable) -> None:
-    file_map = files()
-    file_map["inv2"] = inversion_zip([1e-3, 0, 5e-4, 0], slip=(9.0, 2.0, 3.0))
-    with pytest.raises(ValueError, match="Slip rates of deformation model GEOD differ"):
-        run_build(file_map, [crustal_set()])
-
-
-def test_deformation_model_from_file(db: sqlite3.Connection) -> None:
-    rows = db.execute(
-        "SELECT d.nshm_id, d.name, COUNT(*) FROM deformation_model d "
-        "JOIN component c USING (component_id) JOIN slip_rate USING (deformation_model_id) "
-        "WHERE c.name = 'hikurangi' GROUP BY d.deformation_model_id ORDER BY d.nshm_id"
-    ).fetchall()
-    assert [(nshm_id, count) for nshm_id, _, count in rows] == [
-        ("GEOD", 3),
-        ("HIK_B", 3),
-    ]
-    assert len({name for _, name, _ in rows}) == 1
+def test_dispersion_mismatch_raises(db: sqlite3.Connection) -> None:
+    db.execute("INSERT INTO component VALUES (9, 'x', 'x')")
+    files = (
+        (name, nrml_zip(point_source("p1", INCREMENTAL.format("1e-3"), tom)))
+        for name, tom in (("a", TOM), ("b", ""))
+    )
+    with pytest.raises(ValueError, match="geometry differs in b"):
+        point_sources.insert_point_sources(db, 9, files)
 
 
 @pytest.mark.parametrize(
