@@ -461,6 +461,32 @@ def test_mfds_mean(nshm: NSHMDB) -> None:
     )
 
 
+def query_plan(nshm: NSHMDB, call: Callable[[], object]) -> str:
+    """Return the query plan of the last statement that `call` runs."""
+    statements: list[str] = []
+    nshm.connection.set_trace_callback(statements.append)
+    try:
+        call()
+    finally:
+        nshm.connection.set_trace_callback(None)
+    plan = nshm.connection.execute("EXPLAIN QUERY PLAN " + statements[-1])
+    return "\n".join(row[3] for row in plan)
+
+
+@pytest.mark.parametrize("use_branch", [False, True])
+def test_mfds_point_source_uses_primary_key(nshm: NSHMDB, use_branch: bool) -> None:
+    branch = branch_id(nshm, CRU_TAG) if use_branch else None
+    plan = query_plan(
+        nshm,
+        lambda: nshm.mfds("crustal", branch_id=branch, point_source_id=CRU + 1),
+    )
+    assert "SCAN mfd_bin" not in plan
+    assert (
+        "SEARCH mfd_bin USING PRIMARY KEY (point_source_rate_set_id=? AND point_source_id"
+        in plan
+    )
+
+
 def test_mfds_mean_equals_sql(nshm: NSHMDB) -> None:
     # Branches share rate sets: the SQL sums the branch weights of a rate set once.
     sql = {

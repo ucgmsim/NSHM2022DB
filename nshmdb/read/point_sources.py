@@ -170,18 +170,20 @@ class PointSourceReader(connection.Connection):
                 SELECT point_source_rate_set_id,
                     SUM(IIF(:branch_id IS NULL, weight, 1)) AS weight
                 FROM branch
-                WHERE :branch_id IS NULL OR branch_id = :branch_id
+                JOIN component USING (component_id)
+                WHERE component.name = :component
+                  AND (:branch_id IS NULL OR branch_id = :branch_id)
                 GROUP BY point_source_rate_set_id)
-            SELECT point_source.point_source_id, mfd_bin.magnitude,
+            -- Start from the rate sets so that SQLite searches the mfd_bin primary key.
+            -- Rate sets belong to one component, so no filter on the component is needed.
+            SELECT mfd_bin.point_source_id, mfd_bin.magnitude,
                 SUM(rate_set_weight.weight * mfd_bin.rate) AS rate
-            FROM point_source
-            JOIN component USING (component_id)
-            JOIN mfd_bin USING (point_source_id)
-            JOIN rate_set_weight USING (point_source_rate_set_id)
-            WHERE component.name = :component
-              AND (:point_source_id IS NULL OR point_source.point_source_id = :point_source_id)
-            GROUP BY point_source.point_source_id, mfd_bin.magnitude
-            ORDER BY point_source.point_source_id, mfd_bin.magnitude""",
+            FROM rate_set_weight
+            JOIN mfd_bin USING (point_source_rate_set_id)
+            WHERE mfd_bin.point_source_id
+                BETWEEN COALESCE(:point_source_id, 0) AND COALESCE(:point_source_id, 9223372036854775807)
+            GROUP BY mfd_bin.point_source_id, mfd_bin.magnitude
+            ORDER BY mfd_bin.point_source_id, mfd_bin.magnitude""",
             component=component,
             branch_id=branch_id,
             point_source_id=point_source_id,

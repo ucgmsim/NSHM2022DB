@@ -319,7 +319,6 @@ The primary keys cover the lookups by rate set. These indexes cover the other lo
 | `fault_section (fault_id)` | The fault sections of a fault. |
 | `fault_rupture_section (fault_section_id)` | The ruptures that contain a fault section. |
 | `fault_rupture_rate (fault_rupture_id)` | The rates of a rupture in all branches. |
-| `mfd_bin (point_source_id)` | The MFDs of a point source in all branches. |
 | `point_source (lat, lon)` | The point sources in an area. |
 | `UNIQUE (component_id, nshm_*)` on `fault`, `fault_rupture`, `point_source` | Lookup by the GNS id. |
 
@@ -364,7 +363,7 @@ WHERE c.name = 'crustal'
 GROUP BY ps.point_source_id, m.magnitude;
 ```
 
-Filter on `ps.point_source_id` to read one point source quickly. The query on all crustal point sources takes a few seconds.
+The primary key of `mfd_bin` starts with `point_source_rate_set_id`. Always constrain the rate set. To read one point source, also filter on `m.point_source_id`: the query then reads only the rows of that point source. A query on `point_source_id` alone scans the whole table. The query on all crustal point sources takes a few seconds.
 
 The MFD of each point source in the crustal branches with `b_value` 0.959:
 
@@ -385,7 +384,7 @@ SELECT * FROM logic_tree_path;
 
 ## 11. Size
 
-The counts of the NSHM v1.0.4 database. The database file is about 140 MB.
+The counts of the NSHM v1.0.4 database. The database file is about 95 MB.
 
 | Table | Rows |
 |---|---|

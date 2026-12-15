@@ -146,5 +146,4 @@ WHERE hikurangi.coupled_branch_id IS NOT NULL
 CREATE INDEX fault_section_fault_index ON fault_section (fault_id);
 CREATE INDEX fault_rupture_section_fault_section_index ON fault_rupture_section (fault_section_id);
 CREATE INDEX fault_rupture_rate_fault_rupture_index ON fault_rupture_rate (fault_rupture_id);
-CREATE INDEX mfd_bin_point_source_index ON mfd_bin (point_source_id);
 CREATE INDEX point_source_location_index ON point_source (lat, lon);
