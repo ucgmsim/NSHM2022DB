@@ -188,3 +188,111 @@ class PointSourceReader(connection.Connection):
             branch_id=branch_id,
             point_source_id=point_source_id,
         )
+
+    def point_source_ruptures(
+        self,
+        component: str | None = None,
+        branch_id: int | None = None,
+        point_source_id: int | None = None,
+    ) -> pd.DataFrame:
+        """Return the point source ruptures of a component.
+
+        A point source rupture (OpenQuake sense) is one combination of an MFD
+        bin magnitude, a nodal plane and a hypocentre depth of a point source.
+        Its rate is the MFD rate times the nodal plane weight times the
+        hypocentre depth weight.
+
+        The ``point_source_rupture_id`` is::
+
+            point_source_id * 100_000
+            + round(magnitude * 100) * 100
+            + plane_rank * 10
+            + depth_rank
+
+        `plane_rank` is the 1-based rank of the nodal plane in its point
+        source, sorted by (strike, dip, rake). `depth_rank` is the 1-based rank
+        of the hypocentre depth, sorted by depth. For example, point source
+        1000001 at magnitude 5.05 with plane rank 1 and depth rank 2 has the ID
+        100000150512. The ID is stable for a given ``nshm_version`` and
+        ``schema_version``.
+
+        Parameters
+        ----------
+        component : str, optional
+            The component. Required if `branch_id` is not given. If both are
+            given, they must agree.
+        branch_id : int, optional
+            Use the MFD rates of this branch. By default, use the weighted mean
+            rates over all branches of `component`.
+        point_source_id : int, optional
+            Return the ruptures of this point source only.
+
+        Returns
+        -------
+        pd.DataFrame
+            One row per point source rupture, sorted by
+            ``point_source_rupture_id``, with the columns
+            ``point_source_rupture_id``, ``point_source_id``, ``magnitude``,
+            ``strike``, ``dip``, ``rake``, ``hypocentre_depth`` and ``rate``.
+
+        Raises
+        ------
+        ValueError
+            If neither `component` nor `branch_id` is given, or the branch is
+            not a branch of `component`. Also if a point source has 10 or more
+            nodal planes or hypocentre depths, or a magnitude is not a whole
+            number of hundredths.
+        KeyError
+            If `branch_id` is not a branch.
+        """
+        component = self._component_name(component, branch_id)
+        bins = self.mfds(component, branch_id, point_source_id)
+        hundredths = bins["magnitude"] * 100
+        bins["hundredths"] = hundredths.round().astype("int64")
+        if ((hundredths - bins["hundredths"]).abs() > 1e-6).any():
+            raise ValueError("A magnitude is not a whole number of hundredths.")
+        # The ranks come from the sort order: planes by (strike, dip, rake), depths by depth.
+        where = """WHERE component.name = :component
+            AND point_source.point_source_id
+                BETWEEN COALESCE(:point_source_id, 0) AND COALESCE(:point_source_id, 9223372036854775807)"""
+        parameters = {"component": component, "point_source_id": point_source_id}
+        planes = self._frame(
+            f"""SELECT point_source_id, strike, dip, rake, weight AS plane_weight
+            FROM nodal_plane JOIN point_source USING (point_source_id)
+            JOIN component USING (component_id) {where}
+            ORDER BY point_source_id, strike, dip, rake""",
+            **parameters,
+        )
+        depths = self._frame(
+            f"""SELECT point_source_id, depth AS hypocentre_depth, weight AS depth_weight
+            FROM hypocentre_depth JOIN point_source USING (point_source_id)
+            JOIN component USING (component_id) {where}
+            ORDER BY point_source_id, depth""",
+            **parameters,
+        )
+        planes["plane_rank"] = planes.groupby("point_source_id").cumcount() + 1
+        depths["depth_rank"] = depths.groupby("point_source_id").cumcount() + 1
+        if (planes["plane_rank"] > 9).any() or (depths["depth_rank"] > 9).any():
+            raise ValueError("A point source has 10 or more nodal planes or depths.")
+        ruptures = bins.merge(planes, on="point_source_id").merge(
+            depths, on="point_source_id"
+        )
+        ruptures["rate"] *= ruptures["plane_weight"] * ruptures["depth_weight"]
+        ruptures["point_source_rupture_id"] = (
+            ruptures["point_source_id"].astype("int64") * 100_000
+            + ruptures["hundredths"] * 100
+            + ruptures["plane_rank"] * 10
+            + ruptures["depth_rank"]
+        )
+        return ruptures.sort_values("point_source_rupture_id", ignore_index=True)[
+            [
+                "point_source_rupture_id",
+                "point_source_id",
+                "magnitude",
+                "strike",
+                "dip",
+                "rake",
+                "hypocentre_depth",
+                "rate",
+            ]
+        ]

@@ -552,6 +552,121 @@ def test_mfds_point_source_filter(nshm: NSHMDB) -> None:
     assert nshm.mfds("crustal", point_source_id=CRU + 999_999).empty
 
 
+# point source ruptures
+
+
+def edit_db(db_path: Path, *statements: str) -> None:
+    with closing(sqlite3.connect(db_path)) as connection, connection:
+        for statement in statements:
+            connection.execute(statement)
+
+
+def test_point_source_ruptures_id_and_rate(db_path: Path) -> None:
+    # Point source CRU + 1 gets a second plane that sorts first and a second depth.
+    edit_db(
+        db_path,
+        f"INSERT INTO nodal_plane VALUES ({CRU + 1}, 10, 80, 100, 0.25)",
+        f"UPDATE nodal_plane SET weight = 0.75 WHERE point_source_id = {CRU + 1} AND strike = 18",
+        f"INSERT INTO hypocentre_depth VALUES ({CRU + 1}, 10, 0.4)",
+        f"UPDATE hypocentre_depth SET weight = 0.6 WHERE point_source_id = {CRU + 1} AND depth = 5",
+    )
+    with NSHMDB(db_path) as nshm:
+        ruptures = nshm.point_source_ruptures("crustal")
+        assert list(ruptures.columns) == [
+            "point_source_rupture_id",
+            "point_source_id",
+            "magnitude",
+            "strike",
+            "dip",
+            "rake",
+            "hypocentre_depth",
+            "rate",
+        ]
+        assert ruptures["point_source_rupture_id"].dtype == np.int64
+        assert ruptures["point_source_id"].dtype == np.int64
+        assert ruptures["point_source_rupture_id"].is_unique
+        assert ruptures["point_source_rupture_id"].is_monotonic_increasing
+        assert len(ruptures) == 2 * 2 * 2 + 1
+        # M5.2, plane rank 2 (strike 18), depth rank 1 (5 km).
+        row = ruptures.set_index("point_source_rupture_id").loc[
+            (CRU + 1) * 100_000 + 520 * 100 + 2 * 10 + 1
+        ]
+        assert (row["strike"], row["hypocentre_depth"]) == (18, 5)
+        assert row["rate"] == pytest.approx((0.8 * 5e-4 + 0.2 * 1e-3) * 0.75 * 0.6)
+        mfds = nshm.mfds("crustal")
+        assert ruptures["rate"].sum() == pytest.approx(mfds["rate"].sum())
+        by_source = ruptures.groupby("point_source_id")["rate"].sum()
+        assert by_source.to_dict() == pytest.approx(
+            mfds.groupby("point_source_id")["rate"].sum().to_dict()
+        )
+        one = nshm.point_source_ruptures("crustal", point_source_id=CRU + 1)
+        assert one.equals(
+            ruptures[ruptures["point_source_id"] == CRU + 1].reset_index(drop=True)
+        )
+
+
+def test_point_source_ruptures_known_id(nshm: NSHMDB) -> None:
+    ruptures = nshm.point_source_ruptures(point_source_id=CRU + 2, component="crustal")
+    assert ruptures["point_source_rupture_id"].tolist() == [100000250011]
+    assert ruptures["rate"].iloc[0] == pytest.approx(0.8 * 1e-4 + 0.2 * 2e-4)
+    assert (
+        ruptures[["strike", "dip", "rake", "hypocentre_depth"]].iloc[0]
+    ).tolist() == [
+        18,
+        75,
+        165,
+        5,
+    ]
+
+
+def test_point_source_ruptures_branch(nshm: NSHMDB) -> None:
+    branch = branch_id(nshm, CRU_TAG_GEOLOGIC)
+    ruptures = nshm.point_source_ruptures(branch_id=branch)
+    mfds = nshm.mfds(branch_id=branch)
+    assert ruptures["rate"].tolist() == pytest.approx(mfds["rate"].tolist())
+    assert ruptures["rate"].sum() != pytest.approx(
+        nshm.point_source_ruptures("crustal")["rate"].sum()
+    )
+    with pytest.raises(ValueError, match="component or a branch_id"):
+        nshm.point_source_ruptures()
+    with pytest.raises(ValueError, match="not a slab branch"):
+        nshm.point_source_ruptures("slab", branch_id=branch)
+    with pytest.raises(KeyError):
+        nshm.point_source_ruptures(branch_id=999)
+
+
+def test_point_source_ruptures_too_many_planes(db_path: Path) -> None:
+    edit_db(
+        db_path,
+        *(
+            f"INSERT INTO nodal_plane VALUES ({CRU + 1}, {i}, 80, 100, 0.1)"
+            for i in range(9)
+        ),
+    )
+    with NSHMDB(db_path) as nshm, pytest.raises(ValueError, match="10 or more"):
+        nshm.point_source_ruptures("crustal")
+    with NSHMDB(db_path) as nshm:
+        assert not nshm.point_source_ruptures("crustal", point_source_id=CRU + 2).empty
+
+
+def test_point_source_ruptures_too_many_depths(db_path: Path) -> None:
+    edit_db(
+        db_path,
+        *(
+            f"INSERT INTO hypocentre_depth VALUES ({CRU + 2}, {i + 10}, 0.1)"
+            for i in range(9)
+        ),
+    )
+    with NSHMDB(db_path) as nshm, pytest.raises(ValueError, match="10 or more"):
+        nshm.point_source_ruptures("crustal")
+
+
+def test_point_source_ruptures_magnitude_not_in_hundredths(db_path: Path) -> None:
+    edit_db(db_path, "UPDATE mfd_bin SET magnitude = 5.005 WHERE magnitude = 5.2")
+    with NSHMDB(db_path) as nshm, pytest.raises(ValueError, match="hundredths"):
+        nshm.point_source_ruptures("crustal")
+
+
 # read-only
 
 

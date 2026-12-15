@@ -66,6 +66,7 @@ A branch has earthquakes of two source types. Their rates add.
 | Seismogenic depth range | `upper_seismogenic_depth`, `lower_seismogenic_depth` | The depths between which the ruptures of a point source can be, in km. | `upperSeismoDepth`, `lowerSeismoDepth` |
 | Nodal plane | `nodal_plane` | One possible rupture orientation (strike, dip, rake) of a point source, with a weight. | `nodalPlane` |
 | Hypocentre depth | `hypocentre_depth` | One possible hypocentre depth of a point source, with a weight. | `hypoDepth` |
+| Point source rupture | `point_source_rupture_id` | One combination of an MFD bin magnitude, a nodal plane and a hypocentre depth of a point source. Its rate is the MFD rate times the two weights. It has no table: the read API computes it. | Rupture (OpenQuake) |
 | Occurrence model | `dispersion` | The probability model of the number of earthquakes in a time span. A point source is Poisson (`dispersion` is `NULL`) or negative binomial. | Temporal occurrence model (TOM) |
 | Dispersion | `point_source.dispersion` | The parameter of the negative binomial occurrence model of a point source. It is > 0. The mean rate of the model is the sum of the MFD rates of the point source. It is not stored. | `alpha`, `mu` |
 

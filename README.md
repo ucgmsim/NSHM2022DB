@@ -49,6 +49,7 @@ with NSHMDB("nshmdb.db") as db:
     large = db.ruptures("crustal", min_magnitude=7.5)  # weighted mean rates
     one = db.ruptures(branch_id=int(branches["branch_id"].iloc[0]))  # rates of one branch
     mfds = db.mfds("hikurangi", point_source_id=2000001)  # MFD of one point source
+    point_ruptures = db.point_source_ruptures("hikurangi", point_source_id=2000001)  # magnitude, plane and depth combinations
 ```
 
 `NSHMDB` checks the `schema_version` in the metadata when it opens a file. It raises `ValueError` if the version differs from the version of the package.
