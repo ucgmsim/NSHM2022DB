@@ -201,6 +201,7 @@ A token that is not in the table above stops the build.
 - The file lists the sections in `FaultID` order. The build checks this.
 - `trace` is the JSON of the file coordinates, without conversion. The points are [lon, lat] for `crustal` and [lon, lat, depth] for `hikurangi` and `puysegur`.
 - `dip_direction` is NULL for `hikurangi`, because the file has none.
+- `rake` is 90 for `hikurangi`, in place of the file value 0. The interface is a thrust.
 - The slip rates are stored in mm/yr, as in the file. A row of `slip_rate` links a fault section to a deformation model. All fault rate sets with the same deformation model must have the same slip rates. The build checks this.
 - The geometry in the other properties must be the same in all fault rate sets of the component. The build checks this.
 
@@ -213,6 +214,7 @@ A token that is not in the table above stops the build.
 | `indices.csv`: the section indices in order | `rupture_section.fault_section_id`, `position` (from 0) |
 | `rates.csv`: `Annual Rate` > 0 | `rupture_rate.rate`, one row per fault rate set and rupture |
 
+- `rupture.rake` is 90 for `hikurangi`, in place of the file value 0.
 - The rows of `properties.csv` and `rates.csv` must be in `Rupture Index` order. The build checks this.
 - The build stores a rupture only if its rate is above zero in at least one fault rate set of the component.
 - A rate of zero gives no `rupture_rate` row.

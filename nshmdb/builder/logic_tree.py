@@ -16,6 +16,10 @@ COMPONENTS = {
 }
 """Weka branch set short name: (component name, tectonic region type)."""
 
+RAKES = {constants.Component.hikurangi: 90.0}
+"""Component name to the rake of all its fault sections and ruptures. The NSHM
+files give the hikurangi interface a rake of 0, but it is a thrust (rake 90)."""
+
 TAG_TOKENS = {
     "dm": ("deformation_model", str),
     "td": ("time_dependent", lambda value: {"True": 1, "False": 0}[value]),
@@ -107,6 +111,7 @@ def insert_component(
             component_id,
             fault_branches,
             (download(b["inversion"]["inversion_id"]) for b in fault_branches),
+            rake=RAKES.get(name),
         )
         if fault_branches
         else ({}, {})

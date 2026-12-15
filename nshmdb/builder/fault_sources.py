@@ -20,6 +20,7 @@ def insert_fault_sources(
     component_id: int,
     branches: list[dict[str, Any]],
     solutions: Iterator[bytes],
+    rake: float | None = None,
 ) -> tuple[dict[str, int], dict[str, int]]:
     """Insert the fault source geometry and rates of a component.
 
@@ -34,6 +35,9 @@ def insert_fault_sources(
         ``parameters`` and its ``inversion`` source.
     solutions : Iterator[bytes]
         The inversion solution zips, in the order of `branches`.
+    rake : float | None
+        If given, the rake of every fault section and rupture, in place of
+        the rakes in the solution files.
 
     Returns
     -------
@@ -152,7 +156,7 @@ def insert_fault_sources(
                 json.dumps(f["geometry"]["coordinates"]),
                 p["DipDeg"],
                 p.get("DipDir"),
-                p["Rake"],
+                p["Rake"] if rake is None else rake,
                 p["UpDepth"],
                 p["LowDepth"],
                 p["AseismicSlipFactor"],
@@ -179,6 +183,8 @@ def insert_fault_sources(
     rupture_ids[used] = db.execute(
         "SELECT COALESCE(MAX(rupture_id), 0) + 1 FROM rupture"
     ).fetchone()[0] + np.arange(len(used))
+    if rake is not None:
+        properties["Average Rake (degrees)"] = rake
     db.executemany(
         "INSERT INTO rupture VALUES (?, ?, ?, ?, ?, ?, ?)",
         (

@@ -327,6 +327,21 @@ def test_build_ruptures(db: sqlite3.Connection) -> None:
     ).fetchone() == pytest.approx((7.3, 93.0, 5.0, 6.0))
 
 
+def test_build_hikurangi_rake(db: sqlite3.Connection) -> None:
+    # The hikurangi rakes are 90, in place of the file rakes. Crustal keeps the file rakes.
+    def rakes(component: str) -> list[tuple]:
+        return db.execute(
+            "SELECT DISTINCT rake FROM rupture JOIN component USING (component_id) "
+            "WHERE component.name = ? UNION SELECT DISTINCT rake FROM fault_section "
+            "JOIN fault USING (fault_id) JOIN component USING (component_id) "
+            "WHERE component.name = ? ORDER BY 1",
+            (component, component),
+        ).fetchall()
+
+    assert rakes("hikurangi") == [(90.0,)]
+    assert rakes("crustal") == [(90.0,), (92.0,), (93.0,)]
+
+
 def test_build_rupture_sections(db: sqlite3.Connection) -> None:
     rows = db.execute(
         "SELECT r.nshm_id, fs.nshm_id FROM rupture_section rs JOIN rupture r USING (rupture_id) "
