@@ -7,12 +7,13 @@ from typing import Any
 
 from nshmdb.builder.fault_sources import insert_fault_sources
 from nshmdb.builder.point_sources import insert_point_sources
+from nshmdb.constants import Component
 
 COMPONENTS = {
-    "CRU": ("crustal", "Active Shallow Crust"),
-    "HIK": ("hikurangi", "Subduction Interface"),
-    "PUY": ("puysegur", "Subduction Interface"),
-    "SLAB": ("slab", "Subduction Intraslab"),
+    "CRU": (Component.crustal, "Active Shallow Crust"),
+    "HIK": (Component.hikurangi, "Subduction Interface"),
+    "PUY": (Component.puysegur, "Subduction Interface"),
+    "SLAB": (Component.slab, "Subduction Intraslab"),
 }
 """Weka branch set short name: (component name, tectonic region type)."""
 
