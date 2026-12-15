@@ -5,14 +5,14 @@ import re
 import sqlite3
 from typing import Any
 
-from nshmdb.builder.fault_sources import insert_fault_sources
-from nshmdb.builder.point_sources import insert_point_sources
+from .. import constants
+from . import fault_sources, point_sources
 
 COMPONENTS = {
-    "CRU": ("crustal", "Active Shallow Crust"),
-    "HIK": ("hikurangi", "Subduction Interface"),
-    "PUY": ("puysegur", "Subduction Interface"),
-    "SLAB": ("slab", "Subduction Intraslab"),
+    "CRU": (constants.Component.crustal, "Active Shallow Crust"),
+    "HIK": (constants.Component.hikurangi, "Subduction Interface"),
+    "PUY": (constants.Component.puysegur, "Subduction Interface"),
+    "SLAB": (constants.Component.slab, "Subduction Intraslab"),
 }
 """Weka branch set short name: (component name, tectonic region type)."""
 
@@ -102,7 +102,7 @@ def insert_component(
 
     fault_branches = [b for b in branches if b["inversion"]]
     deformation_model_ids, fault_rate_set_ids = (
-        insert_fault_sources(
+        fault_sources.insert_fault_sources(
             db,
             component_id,
             fault_branches,
@@ -112,7 +112,7 @@ def insert_component(
         else ({}, {})
     )
     point_source_files = dict.fromkeys(b["distributed"]["nrml_id"] for b in branches)
-    point_source_rate_set_ids = insert_point_sources(
+    point_source_rate_set_ids = point_sources.insert_point_sources(
         db,
         component_id,
         ((toshi_id, download(toshi_id)) for toshi_id in point_source_files),

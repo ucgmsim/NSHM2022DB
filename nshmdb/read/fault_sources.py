@@ -8,10 +8,11 @@ from typing import Self
 import numpy as np
 import pandas as pd
 
-from nshmdb.read.connection import Connection
 from qcore import geo
 from source_modelling import crs
 from source_modelling.sources import Fault, Plane
+
+from . import connection
 
 # The NSHM is a New Zealand model, so its planes are always in NZTM.
 _NZTM = crs.validate_crs(2193)
@@ -142,24 +143,24 @@ class Rupture:
     sections: list[FaultSection]
 
     @property
-    def faults(self) -> dict[str, Fault]:
-        """Return the geometry of the rupture, by fault name.
+    def fault_parts(self) -> dict[str, list[FaultSection]]:
+        """Return the fault sections of the rupture, grouped by fault name.
 
-        Crustal: the fault sections of one fault form one `Fault`, with the
+        Crustal: the fault sections of one fault form one part, with the
         fault name as the key. Some ruptures skip fault sections of a fault.
-        Then each connected part of the fault is a `Fault`, with the key
+        Then each connected part of the fault is a part, with the key
         ``"<fault name> (<n>)"``. Subduction: the fault sections do not
-        connect in a line, so each one is a `Fault`, with the key
+        connect in a line, so each one is a part, with the key
         ``"<fault name>: <fault section name>"``.
 
         Returns
         -------
-        dict[str, Fault]
-            The faults of the rupture, by fault name.
+        dict[str, list[FaultSection]]
+            The fault sections of each part, by fault name.
         """
         if self.component != "crustal":
             return {
-                f"{section.fault_name}: {section.name}": Fault(section.planes)
+                f"{section.fault_name}: {section.name}": [section]
                 for section in self.sections
             }
         # Fault sections that share a trace end point are in the same part.
@@ -180,15 +181,29 @@ class Rupture:
                 part for i, part in enumerate(fault_parts) if i not in touching
             ] + [[section, *(other for i in touching for other in fault_parts[i])]]
         return {
-            name if len(fault_parts) == 1 else f"{name} ({i + 1})": Fault(
-                [plane for section in part for plane in section.planes]
-            )
+            name if len(fault_parts) == 1 else f"{name} ({i + 1})": part
             for name, fault_parts in parts.items()
             for i, part in enumerate(fault_parts)
         }
 
+    @property
+    def faults(self) -> dict[str, Fault]:
+        """Return the geometry of the rupture, by fault name.
 
-class FaultSourceReader(Connection):
+        The keys are the keys of `fault_parts`.
+
+        Returns
+        -------
+        dict[str, Fault]
+            The faults of the rupture, by fault name.
+        """
+        return {
+            name: Fault([plane for section in part for plane in section.planes])
+            for name, part in self.fault_parts.items()
+        }
+
+
+class FaultSourceReader(connection.Connection):
     """Read the fault sources."""
 
     def rupture(self, component: str, nshm_id: int) -> Rupture:

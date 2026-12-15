@@ -17,6 +17,7 @@ with NSHMDB("nshmdb.db") as db:
 - **Identity:** a rupture, a fault section or a point source is identified by its component and its `nshm_id`. Do not use the database IDs, because they change on rebuild. The only exception is `branch_id`: get it from `branches()` and use it with the same database file.
 - **Return types:** a method that returns one object returns a dataclass. A method that returns many objects returns a pandas DataFrame.
 - **Rates:** a rate method returns the weighted mean rates over the branches of the component by default. Give `branch_id` to get the rates of one branch. A rupture or a magnitude bin with a zero rate is not returned.
+- **Components:** a `component` argument is a component name: `"crustal"`, `"hikurangi"`, `"puysegur"` or `"slab"`. The `Component` StrEnum has the same values, and you can use it in place of a string.
 - **Errors:** a lookup of one object raises `KeyError` if the object does not exist.
 
 ## Methods of `NSHMDB`
@@ -43,7 +44,7 @@ with NSHMDB("nshmdb.db") as db:
 | Dataclass | Fields | Geometry |
 |---|---|---|
 | `FaultSection` | `nshm_id`, `fault_name`, `name`, `trace` ((n, 2) array of lon, lat), `dip`, `dip_direction`, `rake`, `upper_depth`, `lower_depth` | `planes`: one `source_modelling` `Plane` per trace segment. |
-| `Rupture` | `component`, `nshm_id`, `magnitude`, `rake`, `area`, `length`, `sections` (fault sections in rupture order) | `faults`: a dict of name to `source_modelling` `Fault`. |
+| `Rupture` | `component`, `nshm_id`, `magnitude`, `rake`, `area`, `length`, `sections` (fault sections in rupture order) | `faults`: a dict of name to `source_modelling` `Fault`. `fault_parts`: the fault sections of each fault, with the same keys. |
 | `PointSource` | `component`, `nshm_id`, `lon`, `lat`, the seismogenic depth range, `magnitude_scaling_relation`, `rupture_aspect_ratio`, `nodal_planes` and `hypocentre_depths` (DataFrames) | none |
 
 ## Fault geometry

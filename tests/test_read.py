@@ -14,7 +14,7 @@ from test_build import (  # noqa: F401
     run_build,
 )
 
-from nshmdb.read import NSHMDB, FaultSection, Rupture
+from nshmdb.read import NSHMDB, Component, FaultSection, Rupture
 from source_modelling.sources import Fault
 
 HIK_TAGS = (
@@ -260,6 +260,14 @@ def test_rupture_crustal_faults(nshm: NSHMDB) -> None:
     assert list(faults) == ["fault 11", "fault 10"]
     assert all(isinstance(f, Fault) for f in faults.values())
     assert [len(f.planes) for f in faults.values()] == [1, 2]
+
+
+def test_rupture_fault_parts(nshm: NSHMDB) -> None:
+    rupture = nshm.rupture(Component.crustal, 2)
+    parts = rupture.fault_parts
+    assert list(parts) == list(rupture.faults)
+    assert sorted(s.nshm_id for s in parts["fault 10"]) == [0, 1]
+    assert [s.nshm_id for s in parts["fault 11"]] == [2]
 
 
 def test_rupture_subduction_faults(nshm: NSHMDB) -> None:

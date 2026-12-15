@@ -8,9 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from nshmdb.builder import weka
-from nshmdb.builder.logic_tree import insert_component, insert_coupled_branches
-from nshmdb.builder.point_sources import MFD_BIN_WIDTH
+from . import logic_tree, point_sources, weka
 
 
 def build(
@@ -56,16 +54,16 @@ def build(
                     ("nshm_version", version),
                     ("nshmdb_version", importlib.metadata.version("nshmdb")),
                     ("built_at", datetime.now(UTC).isoformat(timespec="seconds")),
-                    ("mfd_bin_width", str(MFD_BIN_WIDTH)),
+                    ("mfd_bin_width", str(point_sources.MFD_BIN_WIDTH)),
                 ],
             )
             for branch_set in branch_sets:
-                insert_component(
+                logic_tree.insert_component(
                     db,
                     branch_set,
                     lambda toshi_id: weka.download(api_key, toshi_id, cache_dir),
                 )
-            insert_coupled_branches(db)
+            logic_tree.insert_coupled_branches(db)
             if db.execute("PRAGMA foreign_key_check").fetchall():
                 raise ValueError("Foreign key check failed")
     except BaseException:
