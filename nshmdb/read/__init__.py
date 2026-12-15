@@ -15,11 +15,12 @@ the branches of the component, or the rates of one branch.
 ...     rates = db.ruptures("crustal", min_magnitude=7)
 """
 
+from nshmdb.read.connection import Component
 from nshmdb.read.fault_sources import FaultSection, FaultSourceReader, Rupture
 from nshmdb.read.logic_tree import LogicTreeReader
 from nshmdb.read.point_sources import PointSource, PointSourceReader
 
-__all__ = ["NSHMDB", "FaultSection", "PointSource", "Rupture"]
+__all__ = ["NSHMDB", "Component", "FaultSection", "PointSource", "Rupture"]
 
 
 class NSHMDB(LogicTreeReader, FaultSourceReader, PointSourceReader):

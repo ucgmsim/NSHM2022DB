@@ -1,11 +1,21 @@
 """The read-only database connection that the readers share."""
 
 import sqlite3
+from enum import StrEnum
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
 import pandas as pd
+
+
+class Component(StrEnum):
+    """A component of the source model, with its name in the database."""
+
+    crustal = "crustal"
+    hikurangi = "hikurangi"
+    puysegur = "puysegur"
+    slab = "slab"
 
 
 class Connection:
