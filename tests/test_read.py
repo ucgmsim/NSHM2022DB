@@ -597,7 +597,7 @@ def test_ds_rupture_equals_ds_ruptures(db_path: Path) -> None:
                 assert rupture.component == component
                 for column, value in row.items():
                     if column != "rate":
-                        assert getattr(rupture, column) == value, column
+                        assert getattr(rupture, str(column)) == value, column
 
 
 def test_ds_rupture_uses_indexes(nshm: NSHMDB) -> None:
