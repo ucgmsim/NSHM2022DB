@@ -46,10 +46,10 @@ with NSHMDB("nshmdb.db") as db:
     paths = db.paths()  # logic tree paths with weights
     rupture = db.rupture(1071072)  # by fault_rupture_id
     faults = rupture.faults  # dict of fault name to source_modelling Fault
-    large = db.ruptures("crustal", min_magnitude=7.5)  # weighted mean rates
+    large = db.ruptures(component="crustal", min_magnitude=7.5)  # weighted mean rates
     one = db.ruptures(branch_id=int(branches["branch_id"].iloc[0]))  # rates of one branch
-    mfds = db.mfds("hikurangi", ds_source_id=2000001)  # MFD of one DS source
-    point_ruptures = db.ds_ruptures("hikurangi", ds_source_id=2000001)  # magnitude, plane and depth combinations
+    mfds = db.mfds(component="hikurangi")  # weighted mean MFDs of the DS sources
+    point_ruptures = db.ds_ruptures(component="hikurangi")  # magnitude, plane and depth combinations
 ```
 
 `NSHMDB` checks the `schema_version` in the metadata when it opens a file. It raises `ValueError` if the version differs from the version of the package.

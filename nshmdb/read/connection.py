@@ -92,13 +92,15 @@ class Connection:
         """Close the connection."""
         self.connection.close()
 
-    def _component_name(self, component: str | None, branch_id: int | None) -> str:
-        """Return the component name from a component, a branch or both.
+    def _component_name(
+        self, branch_id: int | None = None, component: str | None = None
+    ) -> str:
+        """Return the component name from exactly one of a branch and a component.
 
-        Raises ValueError if neither is given or they disagree, and KeyError if the branch does not exist.
+        Raises ValueError if both or neither are given, and KeyError if the branch does not exist.
         """
-        if component is None and branch_id is None:
-            raise ValueError("Give a component or a branch_id.")
+        if (branch_id is None) == (component is None):
+            raise ValueError("Give exactly one of branch_id and component.")
         if branch_id is None:
             return str(component)
         row = self.connection.execute(
@@ -107,10 +109,6 @@ class Connection:
         ).fetchone()
         if row is None:
             raise KeyError(f"No branch with branch_id {branch_id}.")
-        if component is not None and str(component) != row[0]:
-            raise ValueError(
-                f"Branch {branch_id} is a {row[0]} branch, not a {component} branch."
-            )
         return row[0]
 
     def _frame(self, sql: str, **parameters: Any) -> pd.DataFrame:

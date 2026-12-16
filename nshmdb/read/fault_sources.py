@@ -265,29 +265,31 @@ class FaultSourceReader(connection.Connection):
 
     def ruptures(
         self,
-        component: str | None = None,
         branch_id: int | None = None,
+        component: str | None = None,
         min_magnitude: float | None = None,
         max_magnitude: float | None = None,
         fault_name: str | None = None,
     ) -> pd.DataFrame:
-        """Return the ruptures of a component with their rates.
+        """Return the ruptures of a branch or a component with their rates.
 
         A rupture with a zero rate is not returned.
 
         Parameters
         ----------
-        component : str, optional
-            The component. Required if `branch_id` is not given. If both are
-            given, they must agree.
         branch_id : int, optional
             Return the rates of this branch. The component is the component of
-            the branch. By default, return the weighted mean rates over all
-            branches of `component`.
+            the branch.
+        component : str, optional
+            Return the weighted mean rates over all branches of this component.
+            The weighted mean rates give the mean hazard of the component,
+            because hazard is linear in the rates.
         min_magnitude, max_magnitude : float, optional
             Return the ruptures in this magnitude range only (inclusive).
         fault_name : str, optional
             Return the ruptures that include this fault only.
+
+        Exactly one of `branch_id` and `component` must be given.
 
         Returns
         -------
@@ -299,12 +301,11 @@ class FaultSourceReader(connection.Connection):
         Raises
         ------
         ValueError
-            If neither `component` nor `branch_id` is given, or the branch is
-            not a branch of `component`.
+            If both or neither of `branch_id` and `component` are given.
         KeyError
             If `branch_id` is not a branch.
         """
-        component = self._component_name(component, branch_id)
+        component = self._component_name(branch_id, component)
         return self._frame(
             """SELECT fault_rupture.fault_rupture_id, fault_rupture.nshm_rupture_index, fault_rupture.magnitude, fault_rupture.rake, fault_rupture.area,
                 fault_rupture.length, SUM(IIF(:branch_id IS NULL, branch.weight, 1) * fault_rupture_rate.rate) AS rate

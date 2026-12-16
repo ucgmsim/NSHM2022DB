@@ -8,7 +8,7 @@ from nshmdb.read import NSHMDB
 with NSHMDB("nshmdb.db") as db:
     rupture = db.rupture(1071072)  # fault_rupture_id
     faults = rupture.faults  # dict of fault name to source_modelling Fault
-    large = db.ruptures("crustal", min_magnitude=7.5)  # weighted mean rates
+    large = db.ruptures(component="crustal", min_magnitude=7.5)  # weighted mean rates
 ```
 
 ## Conventions
@@ -19,7 +19,7 @@ with NSHMDB("nshmdb.db") as db:
 - **Return types:** a method that returns one object returns a dataclass. A method that returns many objects returns a pandas DataFrame.
 - **Rates:** a rate method returns the weighted mean rates over the branches of the component by default. Give `branch_id` to get the rates of one branch. A rupture or a magnitude bin with a zero rate is not returned.
 - **Components:** a `component` argument is a component name: `"crustal"`, `"hikurangi"`, `"puysegur"` or `"slab"`. The `Component` StrEnum has the same values, and you can use it in place of a string.
-- **Component and branch:** `ruptures`, `mfds` and `ds_ruptures` take `component` and `branch_id`, both optional. A branch belongs to one component, so with `branch_id` you do not give `component`. Without `branch_id`, `component` is required, and the result is the weighted mean over its branches. If you give both, they must agree. The methods raise `ValueError` if neither is given or if they disagree.
+- **Component and branch:** `ruptures`, `mfds` and `ds_ruptures` take `branch_id` and `component`. Give exactly one of them. With `branch_id`, the result has the rates of that branch. With `component`, the result is the weighted mean over all branches of the component. The methods raise `ValueError` if both or neither are given, and `KeyError` if `branch_id` is not a branch.
 - **Errors:** a lookup of one object raises `KeyError` if the object does not exist. A `branch_id` that is not a branch also raises `KeyError`.
 
 ## Methods of `NSHMDB`
@@ -35,10 +35,10 @@ with NSHMDB("nshmdb.db") as db:
 | `branches(component=None)` | DataFrame. One row per branch: `branch_id`, `component`, `weight`, the branch parameters and `nshm_tag`. |
 | `paths()` | DataFrame. One row per logic tree path: the four branch IDs and the path weight. |
 | `rupture(fault_rupture_id)` | `Rupture`. |
-| `ruptures(component=None, branch_id=None, min_magnitude=None, max_magnitude=None, fault_name=None)` | DataFrame. One row per fault rupture: `fault_rupture_id`, `nshm_rupture_index`, `magnitude`, `rake`, `area`, `length` and `rate`. `fault_name` keeps the ruptures that include that fault. |
+| `ruptures(branch_id=None, component=None, min_magnitude=None, max_magnitude=None, fault_name=None)` | DataFrame. One row per fault rupture: `fault_rupture_id`, `nshm_rupture_index`, `magnitude`, `rake`, `area`, `length` and `rate`. `fault_name` keeps the ruptures that include that fault. |
 | `fault_sections(component)` | DataFrame. One row per fault section, with the fields of `FaultSection`. |
-| `mfds(component=None, branch_id=None, ds_source_id=None)` | DataFrame. One row per magnitude bin: `ds_source_id`, `magnitude` (bin centre) and `rate`. `ds_source_id` keeps one DS source. |
-| `ds_ruptures(component=None, branch_id=None, ds_source_id=None)` | DataFrame. One row per DS rupture: `ds_rupture_id`, `ds_source_id`, `lon`, `lat` (the location of the DS source), `magnitude`, `strike`, `dip`, `rake`, `hypocentre_depth` and `rate`. Sorted by `ds_rupture_id`. The arguments have the same meaning as in `mfds`. |
+| `mfds(branch_id=None, component=None)` | DataFrame. One row per magnitude bin: `ds_source_id`, `magnitude` (bin centre) and `rate`. Give exactly one argument. `branch_id` returns the rates of that branch. `component` returns the weighted mean rates over all branches of the component. These rates give the mean hazard of the component, because hazard is linear in the rates. |
+| `ds_ruptures(branch_id=None, component=None)` | DataFrame. One row per DS rupture: `ds_rupture_id`, `ds_source_id`, `lon`, `lat` (the location of the DS source), `magnitude`, `strike`, `dip`, `rake`, `hypocentre_depth` and `rate`. Sorted by `ds_rupture_id`. The arguments have the same meaning as in `mfds`. |
 
 ## DS ruptures
 

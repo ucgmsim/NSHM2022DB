@@ -14,7 +14,7 @@ the branches of the component, or the rates of one branch.
 >>> with NSHMDB("nshmdb.db") as db:
 ...     rupture = db.rupture(1071072)
 ...     faults = rupture.faults
-...     rates = db.ruptures("crustal", min_magnitude=7)
+...     rates = db.ruptures(component="crustal", min_magnitude=7)
 """
 
 from ..constants import Component
