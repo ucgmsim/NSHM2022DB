@@ -2,12 +2,24 @@
 
 import re
 
-OBJECT_BLOCK = 1_000_000
-"""Ids of faults, fault sections, fault ruptures and DS sources are
-``component_id * OBJECT_BLOCK + <NSHM number>``."""
+import pandas as pd
 
-RANK_BLOCK = 100
-"""Ids of branches and DS rate sets are ``component_id * RANK_BLOCK + rank``."""
+from .constants import OBJECT_BLOCK, RANK_BLOCK
+
+DS_SOURCE_BLOCK = 100_000
+"""Multiplier of ``ds_source_id`` in ``ds_rupture_id``."""
+
+HUNDREDTHS_BLOCK = 100
+"""Multiplier of the magnitude in hundredths in ``ds_rupture_id``."""
+
+PLANE_BLOCK = 10
+"""Multiplier of the nodal plane rank in ``ds_rupture_id``."""
+
+MAX_DS_RANK = 9
+"""The largest nodal plane rank and hypocentre depth rank that fit in ``ds_rupture_id``."""
+
+MAGNITUDE_TOLERANCE = 1e-6
+"""The largest distance of a magnitude from a whole number of hundredths."""
 
 _SOURCE_ID = re.compile(r"[A-Za-z]{3}(\d+)")
 
@@ -90,3 +102,48 @@ def source_number(source_id: str) -> int:
             f"DS source id {source_id!r} is not a 3-letter prefix and digits"
         )
     return int(match[1])
+
+
+def ds_rupture_id(
+    ds_source_id: pd.Series,
+    magnitude: pd.Series,
+    plane_rank: pd.Series,
+    depth_rank: pd.Series,
+) -> pd.Series:
+    """Return the ids of DS ruptures.
+
+    Parameters
+    ----------
+    ds_source_id : pd.Series
+        The DS source ids.
+    magnitude : pd.Series
+        The magnitudes, each a whole number of hundredths.
+    plane_rank : pd.Series
+        The 1-based nodal plane ranks.
+    depth_rank : pd.Series
+        The 1-based hypocentre depth ranks.
+
+    Returns
+    -------
+    pd.Series
+        ``ds_source_id * 100_000 + round(magnitude * 100) * 100 + plane_rank * 10
+        + depth_rank``, as int64.
+
+    Raises
+    ------
+    ValueError
+        If a rank is above 9, or a magnitude is not a whole number of
+        hundredths.
+    """
+    hundredths = magnitude * 100
+    rounded = hundredths.round().astype("int64")
+    if ((hundredths - rounded).abs() > MAGNITUDE_TOLERANCE).any():
+        raise ValueError("A magnitude is not a whole number of hundredths.")
+    if (plane_rank > MAX_DS_RANK).any() or (depth_rank > MAX_DS_RANK).any():
+        raise ValueError("A DS source has 10 or more nodal planes or depths.")
+    return (
+        ds_source_id.astype("int64") * DS_SOURCE_BLOCK
+        + rounded * HUNDREDTHS_BLOCK
+        + plane_rank * PLANE_BLOCK
+        + depth_rank
+    )

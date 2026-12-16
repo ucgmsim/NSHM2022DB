@@ -24,3 +24,10 @@ COMPONENT_IDS = {
     Component.slab: 4,
 }
 """Component name to its fixed ``component_id``."""
+
+OBJECT_BLOCK = 1_000_000
+"""Ids of faults, fault sections, fault ruptures and DS sources are
+``component_id * OBJECT_BLOCK + <NSHM number>``."""
+
+RANK_BLOCK = 100
+"""Ids of branches and DS rate sets are ``component_id * RANK_BLOCK + rank``."""

@@ -6,13 +6,12 @@ import io
 import json
 import sqlite3
 import zipfile
-from collections.abc import Iterator
-from typing import Any
+from collections.abc import Iterable
 
 import numpy as np
 import pandas as pd
 
-from . import ids
+from .. import ids
 
 # Slip rates differ between deformation models, so they are not part of the geometry.
 SLIP_RATE_KEYS = ("SlipRate", "SlipRateStdDev")
@@ -21,8 +20,7 @@ SLIP_RATE_KEYS = ("SlipRate", "SlipRateStdDev")
 def insert_fault_sources(
     db: sqlite3.Connection,
     component_id: int,
-    branches: list[dict[str, Any]],
-    solutions: Iterator[bytes],
+    solutions: Iterable[tuple[int, str, bytes]],
     rake: float | None = None,
 ) -> None:
     """Insert the fault source geometry and rates of a component.
@@ -34,11 +32,9 @@ def insert_fault_sources(
     component_id : int
         Component key. The ids of the faults, fault sections and fault
         ruptures derive from it and from the NSHM numbers.
-    branches : list[dict[str, Any]]
-        The Weka branches of the component, each with its parsed
-        ``parameters``, its ``inversion`` source and its ``branch_id``.
-    solutions : Iterator[bytes]
-        The inversion solution zips, in the order of `branches`.
+    solutions : Iterable[tuple[int, str, bytes]]
+        (branch id, branch tag, inversion solution zip) of each branch with a
+        fault source.
     rake : float | None
         If given, the rake of every fault section and rupture, in place of
         the rakes in the solution files.
@@ -50,9 +46,9 @@ def insert_fault_sources(
         inconsistent, or an NSHM number is outside 0 to 999,999.
     """
     rates: dict[int, np.ndarray] = {}
-    reference_hash, reference = None, b""
+    reference_hash = None
 
-    for branch, solution in zip(branches, solutions, strict=True):
+    for branch_id, tag, solution in solutions:
         with zipfile.ZipFile(io.BytesIO(solution)) as archive:
             features = json.loads(archive.read("ruptures/fault_sections.geojson"))[
                 "features"
@@ -76,51 +72,37 @@ def insert_fault_sources(
                 ).encode()
             )
             if reference_hash is None:
-                reference_hash, reference = geometry_hash.digest(), solution
+                # The first solution is the reference geometry.
+                reference_hash = geometry_hash.digest()
+                reference_features = features
+                properties = pd.read_csv(archive.open("ruptures/properties.csv"))
+                indices = archive.read("ruptures/indices.csv").decode()
             elif geometry_hash.digest() != reference_hash:
-                raise ValueError(f"Fault geometry differs in branch {branch['tag']}")
+                raise ValueError(f"Fault geometry differs in branch {tag}")
 
             rupture_rates = pd.read_csv(archive.open("solution/rates.csv"))
             if not np.array_equal(
                 rupture_rates["Rupture Index"], np.arange(len(rupture_rates))
             ):
                 raise ValueError("rates.csv is not in rupture index order")
-            rates[branch["branch_id"]] = rupture_rates["Annual Rate"].to_numpy()
-
-    with zipfile.ZipFile(io.BytesIO(reference)) as archive:
-        features = json.loads(archive.read("ruptures/fault_sections.geojson"))[
-            "features"
-        ]
-        properties = pd.read_csv(archive.open("ruptures/properties.csv"))
-        indices = archive.read("ruptures/indices.csv").decode()
+            rates[branch_id] = rupture_rates["Annual Rate"].to_numpy()
 
     # Fault sections: the FaultIDs must be 0, 1, 2, ... as the rupture indices refer to them.
+    features = reference_features
     if [f["properties"]["FaultID"] for f in features] != list(range(len(features))):
         raise ValueError("fault_sections.geojson is not in FaultID order")
-    fault_ids = {}
+    fault_rows = {}
+    section_rows = []
     for f in features:
-        parent = f["properties"]["ParentID"]
-        if parent not in fault_ids:
-            fault_ids[parent] = db.execute(
-                "INSERT INTO fault VALUES (?, ?, ?, ?) RETURNING fault_id",
-                (
-                    ids.object_id(component_id, parent, "ParentID"),
-                    component_id,
-                    parent,
-                    f["properties"]["ParentName"],
-                ),
-            ).fetchone()[0]
-    section_ids = [
-        ids.object_id(component_id, p["FaultID"], "FaultID")
-        for f in features
-        if (p := f["properties"])
-    ]
-    db.executemany(
-        "INSERT INTO fault_section VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (
+        p = f["properties"]
+        fault_id = ids.object_id(component_id, p["ParentID"], "ParentID")
+        fault_rows.setdefault(
+            fault_id, (fault_id, component_id, p["ParentID"], p["ParentName"])
+        )
+        section_rows.append(
             (
-                section_ids[i],
-                fault_ids[p["ParentID"]],
+                ids.object_id(component_id, p["FaultID"], "FaultID"),
+                fault_id,
                 p["FaultID"],
                 p["FaultName"],
                 json.dumps(f["geometry"]["coordinates"]),
@@ -130,9 +112,10 @@ def insert_fault_sources(
                 p["UpDepth"],
                 p["LowDepth"],
             )
-            for i, f in enumerate(features)
-            if (p := f["properties"])
-        ),
+        )
+    db.executemany("INSERT INTO fault VALUES (?, ?, ?, ?)", fault_rows.values())
+    db.executemany(
+        "INSERT INTO fault_section VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", section_rows
     )
 
     # Ruptures: only those with a rate in at least one branch.
@@ -164,7 +147,11 @@ def insert_fault_sources(
     db.executemany(
         "INSERT INTO fault_rupture_section VALUES (?, ?, ?)",
         (
-            (int(rupture_ids[int(row[0])]), position, section_ids[int(section)])
+            (
+                int(rupture_ids[int(row[0])]),
+                position,
+                ids.object_id(component_id, int(section), "FaultID"),
+            )
             for row in rows
             if rupture_ids[int(row[0])] >= 0
             for position, section in enumerate(row[2 : 2 + int(row[1])])

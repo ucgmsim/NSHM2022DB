@@ -12,6 +12,7 @@ from qcore import geo
 from source_modelling import crs
 from source_modelling.sources import Fault, Plane
 
+from .. import constants
 from . import connection
 
 # The NSHM is a New Zealand model, so its planes are always in NZTM.
@@ -166,7 +167,7 @@ class Rupture:
         dict[str, list[FaultSection]]
             The fault sections of each part, by fault name.
         """
-        if self.component != "crustal":
+        if self.component != constants.Component.crustal:
             return {
                 f"{section.fault_name}: {section.name}": [section]
                 for section in self.sections

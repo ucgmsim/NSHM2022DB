@@ -1,131 +1,18 @@
 """Read the DS sources with their MFDs."""
 
-import dataclasses
-
 import pandas as pd
 
+from .. import ids
 from . import connection
 
-
-@dataclasses.dataclass
-class DSSource:
-    """A DS source, without its rates.
-
-    Attributes
-    ----------
-    component : str
-        The component.
-    ds_source_id : int
-        The database ID: ``component_id * 1000000`` plus the number in
-        ``nshm_source_id``.
-    nshm_source_id : str
-        The ID of the NRML DS source (OpenQuake: source id), for example
-        ``cru000001``. For reference only.
-    lon, lat : float
-        The location, in degrees.
-    upper_seismogenic_depth, lower_seismogenic_depth : float
-        The seismogenic depth range, in km.
-    nodal_planes : pd.DataFrame
-        The columns ``strike``, ``dip``, ``rake`` and ``weight``.
-    hypocentre_depths : pd.DataFrame
-        The columns ``depth`` (km) and ``weight``.
-    dispersion : float or None
-        The dispersion of the negative binomial occurrence model. None means
-        the DS source is Poisson.
-    """
-
-    component: str
-    ds_source_id: int
-    nshm_source_id: str
-    lon: float
-    lat: float
-    upper_seismogenic_depth: float
-    lower_seismogenic_depth: float
-    nodal_planes: pd.DataFrame
-    hypocentre_depths: pd.DataFrame
-    dispersion: float | None
+# Bounds that equal the DS source id, or span every id when it is None. A BETWEEN
+# lets SQLite use the primary key, which an OR with IS NULL does not.
+_SOURCE_RANGE = """BETWEEN COALESCE(:ds_source_id, 0)
+    AND COALESCE(:ds_source_id, 9223372036854775807)"""
 
 
 class DSSourceReader(connection.Connection):
     """Read the DS sources."""
-
-    def ds_source(self, ds_source_id: int) -> DSSource:
-        """Return one DS source with its nodal planes and hypocentre depths.
-
-        Parameters
-        ----------
-        ds_source_id : int
-            The database ID of the DS source.
-
-        Returns
-        -------
-        DSSource
-            The DS source.
-
-        Raises
-        ------
-        KeyError
-            If the database has no such DS source.
-        """
-        row = self.connection.execute(
-            """SELECT component.name AS component, ds_source.nshm_source_id, ds_source.lon,
-                ds_source.lat, ds_source.upper_seismogenic_depth,
-                ds_source.lower_seismogenic_depth, ds_source.dispersion
-            FROM ds_source
-            JOIN component USING (component_id)
-            WHERE ds_source.ds_source_id = ?""",
-            (ds_source_id,),
-        ).fetchone()
-        if row is None:
-            raise KeyError(f"No DS source with ds_source_id {ds_source_id}.")
-        return DSSource(
-            row["component"],
-            ds_source_id,
-            row["nshm_source_id"],
-            row["lon"],
-            row["lat"],
-            row["upper_seismogenic_depth"],
-            row["lower_seismogenic_depth"],
-            self._frame(
-                """SELECT strike, dip, rake, weight FROM ds_nodal_plane
-                WHERE ds_source_id = :id ORDER BY strike, dip, rake""",
-                id=ds_source_id,
-            ),
-            self._frame(
-                """SELECT depth, weight FROM ds_hypocentre_depth
-                WHERE ds_source_id = :id ORDER BY depth""",
-                id=ds_source_id,
-            ),
-            row["dispersion"],
-        )
-
-    def ds_sources(self, component: str) -> pd.DataFrame:
-        """Return the DS sources of a component, without nodal planes and hypocentre depths.
-
-        Parameters
-        ----------
-        component : str
-            The component.
-
-        Returns
-        -------
-        pd.DataFrame
-            One row per DS source, with the columns ``ds_source_id``,
-            ``nshm_source_id``, ``lon``,
-            ``lat``, ``upper_seismogenic_depth``, ``lower_seismogenic_depth`` and
-            ``dispersion`` (None for a Poisson DS source).
-        """
-        return self._frame(
-            """SELECT ds_source.ds_source_id, ds_source.nshm_source_id,
-                ds_source.lon, ds_source.lat,
-                ds_source.upper_seismogenic_depth, ds_source.lower_seismogenic_depth,
-                ds_source.dispersion
-            FROM ds_source
-            JOIN component USING (component_id)
-            WHERE component.name = :component
-            ORDER BY ds_source.ds_source_id""",
-            component=component,
-        )
 
     def mfds(
         self,
@@ -165,7 +52,7 @@ class DSSourceReader(connection.Connection):
         """
         component = self._component_name(component, branch_id)
         return self._frame(
-            """WITH ds_rate_set_weight AS (
+            f"""WITH ds_rate_set_weight AS (
                 -- Branches share DS rate sets: sum their weights once.
                 SELECT ds_rate_set_id,
                     SUM(IIF(:branch_id IS NULL, weight, 1)) AS weight
@@ -180,8 +67,7 @@ class DSSourceReader(connection.Connection):
                 SUM(ds_rate_set_weight.weight * ds_mfd_bin.rate) AS rate
             FROM ds_rate_set_weight
             JOIN ds_mfd_bin USING (ds_rate_set_id)
-            WHERE ds_mfd_bin.ds_source_id
-                BETWEEN COALESCE(:ds_source_id, 0) AND COALESCE(:ds_source_id, 9223372036854775807)
+            WHERE ds_mfd_bin.ds_source_id {_SOURCE_RANGE}
             GROUP BY ds_mfd_bin.ds_source_id, ds_mfd_bin.magnitude
             ORDER BY ds_mfd_bin.ds_source_id, ds_mfd_bin.magnitude""",
             component=component,
@@ -232,8 +118,9 @@ class DSSourceReader(connection.Connection):
         pd.DataFrame
             One row per DS rupture, sorted by
             ``ds_rupture_id``, with the columns
-            ``ds_rupture_id``, ``ds_source_id``, ``magnitude``,
-            ``strike``, ``dip``, ``rake``, ``hypocentre_depth`` and ``rate``.
+            ``ds_rupture_id``, ``ds_source_id``, ``lon``, ``lat`` (the location of the
+            DS source, in degrees), ``magnitude``, ``strike``, ``dip``, ``rake``,
+            ``hypocentre_depth`` and ``rate``.
 
         Raises
         ------
@@ -247,47 +134,49 @@ class DSSourceReader(connection.Connection):
         """
         component = self._component_name(component, branch_id)
         bins = self.mfds(component, branch_id, ds_source_id)
-        hundredths = bins["magnitude"] * 100
-        bins["hundredths"] = hundredths.round().astype("int64")
-        if ((hundredths - bins["hundredths"]).abs() > 1e-6).any():
-            raise ValueError("A magnitude is not a whole number of hundredths.")
         # The ranks come from the sort order: planes by (strike, dip, rake), depths by depth.
-        where = """WHERE component.name = :component
-            AND ds_source.ds_source_id
-                BETWEEN COALESCE(:ds_source_id, 0) AND COALESCE(:ds_source_id, 9223372036854775807)"""
-        parameters = {"component": component, "ds_source_id": ds_source_id}
-        planes = self._frame(
-            f"""SELECT ds_source_id, strike, dip, rake, weight AS plane_weight
-            FROM ds_nodal_plane JOIN ds_source USING (ds_source_id)
-            JOIN component USING (component_id) {where}
-            ORDER BY ds_source_id, strike, dip, rake""",
-            **parameters,
+        planes = self._ranks(
+            "ds_nodal_plane",
+            "strike, dip, rake, weight AS plane_weight",
+            "strike, dip, rake",
+            "plane_rank",
+            component,
+            ds_source_id,
         )
-        depths = self._frame(
-            f"""SELECT ds_source_id, depth AS hypocentre_depth, weight AS depth_weight
-            FROM ds_hypocentre_depth JOIN ds_source USING (ds_source_id)
-            JOIN component USING (component_id) {where}
-            ORDER BY ds_source_id, depth""",
-            **parameters,
+        depths = self._ranks(
+            "ds_hypocentre_depth",
+            "depth AS hypocentre_depth, weight AS depth_weight",
+            "depth",
+            "depth_rank",
+            component,
+            ds_source_id,
         )
-        planes["plane_rank"] = planes.groupby("ds_source_id").cumcount() + 1
-        depths["depth_rank"] = depths.groupby("ds_source_id").cumcount() + 1
-        if (planes["plane_rank"] > 9).any() or (depths["depth_rank"] > 9).any():
-            raise ValueError("A DS source has 10 or more nodal planes or depths.")
-        ruptures = bins.merge(planes, on="ds_source_id").merge(
-            depths, on="ds_source_id"
+        locations = self._frame(
+            f"""SELECT ds_source_id, lon, lat
+            FROM ds_source JOIN component USING (component_id)
+            WHERE component.name = :component
+                AND ds_source_id {_SOURCE_RANGE}""",
+            component=component,
+            ds_source_id=ds_source_id,
+        )
+        ruptures = (
+            bins.merge(locations, on="ds_source_id")
+            .merge(planes, on="ds_source_id")
+            .merge(depths, on="ds_source_id")
         )
         ruptures["rate"] *= ruptures["plane_weight"] * ruptures["depth_weight"]
-        ruptures["ds_rupture_id"] = (
-            ruptures["ds_source_id"].astype("int64") * 100_000
-            + ruptures["hundredths"] * 100
-            + ruptures["plane_rank"] * 10
-            + ruptures["depth_rank"]
+        ruptures["ds_rupture_id"] = ids.ds_rupture_id(
+            ruptures["ds_source_id"],
+            ruptures["magnitude"],
+            ruptures["plane_rank"],
+            ruptures["depth_rank"],
         )
         return ruptures.sort_values("ds_rupture_id", ignore_index=True)[
             [
                 "ds_rupture_id",
                 "ds_source_id",
+                "lon",
+                "lat",
                 "magnitude",
                 "strike",
                 "dip",
@@ -296,3 +185,26 @@ class DSSourceReader(connection.Connection):
                 "rate",
             ]
         ]
+
+    def _ranks(
+        self,
+        table: str,
+        columns: str,
+        order: str,
+        rank: str,
+        component: str,
+        ds_source_id: int | None,
+    ) -> pd.DataFrame:
+        """Return the rows of a DS source child table with their 1-based rank."""
+        frame = self._frame(
+            f"""SELECT ds_source_id, {columns}
+            FROM {table} JOIN ds_source USING (ds_source_id)
+            JOIN component USING (component_id)
+            WHERE component.name = :component
+                AND ds_source.ds_source_id {_SOURCE_RANGE}
+            ORDER BY ds_source_id, {order}""",
+            component=component,
+            ds_source_id=ds_source_id,
+        )
+        frame[rank] = frame.groupby("ds_source_id").cumcount() + 1
+        return frame

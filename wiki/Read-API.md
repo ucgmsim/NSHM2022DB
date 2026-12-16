@@ -37,10 +37,8 @@ with NSHMDB("nshmdb.db") as db:
 | `rupture(fault_rupture_id)` | `Rupture`. |
 | `ruptures(component=None, branch_id=None, min_magnitude=None, max_magnitude=None, fault_name=None)` | DataFrame. One row per fault rupture: `fault_rupture_id`, `nshm_rupture_index`, `magnitude`, `rake`, `area`, `length` and `rate`. `fault_name` keeps the ruptures that include that fault. |
 | `fault_sections(component)` | DataFrame. One row per fault section, with the fields of `FaultSection`. |
-| `ds_source(ds_source_id)` | `DSSource`. |
-| `ds_sources(component)` | DataFrame. One row per DS source: `ds_source_id`, `nshm_source_id`, `lon`, `lat`, the seismogenic depth range and `dispersion` (`NULL` means Poisson). It has no nodal planes and no hypocentre depths. |
-| `mfds(component=None, branch_id=None, ds_source_id=None)` | DataFrame. One row per magnitude bin: `ds_source_id`, `magnitude` (bin centre) and `rate`. `ds_source_id` keeps one DS source. Use `ds_sources()` to map `ds_source_id` to `nshm_source_id`. |
-| `ds_ruptures(component=None, branch_id=None, ds_source_id=None)` | DataFrame. One row per DS rupture: `ds_rupture_id`, `ds_source_id`, `magnitude`, `strike`, `dip`, `rake`, `hypocentre_depth` and `rate`. Sorted by `ds_rupture_id`. The arguments have the same meaning as in `mfds`. |
+| `mfds(component=None, branch_id=None, ds_source_id=None)` | DataFrame. One row per magnitude bin: `ds_source_id`, `magnitude` (bin centre) and `rate`. `ds_source_id` keeps one DS source. |
+| `ds_ruptures(component=None, branch_id=None, ds_source_id=None)` | DataFrame. One row per DS rupture: `ds_rupture_id`, `ds_source_id`, `lon`, `lat` (the location of the DS source), `magnitude`, `strike`, `dip`, `rake`, `hypocentre_depth` and `rate`. Sorted by `ds_rupture_id`. The arguments have the same meaning as in `mfds`. |
 
 ## DS ruptures
 
@@ -65,7 +63,6 @@ The method raises `ValueError` if a DS source has 10 or more nodal planes or hyp
 |---|---|---|
 | `FaultSection` | `fault_section_id`, `nshm_fault_id`, `fault_name`, `name`, `trace` ((n, 2) array of lon, lat), `dip`, `dip_direction`, `rake`, `upper_depth`, `lower_depth` | `planes`: one `source_modelling` `Plane` per trace segment. |
 | `Rupture` | `component`, `fault_rupture_id`, `nshm_rupture_index`, `magnitude`, `rake`, `area`, `length`, `sections` (fault sections in rupture order) | `faults`: a dict of name to `source_modelling` `Fault`. `fault_parts`: the fault sections of each fault, with the same keys. |
-| `DSSource` | `component`, `ds_source_id`, `nshm_source_id`, `lon`, `lat`, the seismogenic depth range, `nodal_planes` and `hypocentre_depths` (DataFrames), `dispersion` (`None` means Poisson) | none |
 
 ## Fault geometry
 

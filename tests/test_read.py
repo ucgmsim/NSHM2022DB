@@ -15,7 +15,7 @@ from test_build import (  # noqa: F401
     run_build,
 )
 
-from nshmdb import constants
+from nshmdb import constants, ids
 from nshmdb.read import NSHMDB, Component, FaultSection, Rupture
 from source_modelling.sources import Fault
 
@@ -117,7 +117,8 @@ def test_branch_ids_follow_tag_rank(nshm: NSHMDB) -> None:
         ranked = group.sort_values("nshm_tag")
         component_id = constants.COMPONENT_IDS[group["component"].iloc[0]]
         assert list(ranked["branch_id"]) == [
-            component_id * 100 + rank for rank in range(1, len(group) + 1)
+            ids.rank_id(component_id, rank, "Branch")
+            for rank in range(1, len(group) + 1)
         ]
     assert set(nshm.paths()["crustal_branch_id"]) == {101, 102, 103}
 
@@ -160,8 +161,8 @@ def test_paths(nshm: NSHMDB) -> None:
 # ruptures
 
 CRUSTAL_MEAN = {0: 1e-3, 2: 1.5e-4, 3: 1e-3}
-CRU = 1_000_000  # crustal ids are 1_000_000 + the NSHM number
-HIK = 2_000_000
+CRU = constants.OBJECT_BLOCK  # crustal ids are OBJECT_BLOCK + the NSHM number
+HIK = 2 * constants.OBJECT_BLOCK
 
 
 def test_ruptures_mean(nshm: NSHMDB) -> None:
@@ -395,50 +396,6 @@ def test_fault_section_null_dip_direction(db_path: Path) -> None:
 # DS sources
 
 
-def test_ds_source(nshm: NSHMDB) -> None:
-    source = nshm.ds_source(CRU + 1)
-    assert (source.component, source.ds_source_id) == ("crustal", CRU + 1)
-    assert source.nshm_source_id == "cru000001"
-    assert (source.lon, source.lat) == (172.0, -43.0)
-    assert (source.upper_seismogenic_depth, source.lower_seismogenic_depth) == (
-        0.0,
-        40.0,
-    )
-    assert source.nodal_planes.to_dict("records") == [
-        {"strike": 18.0, "dip": 75.0, "rake": 165.0, "weight": 1.0}
-    ]
-    assert source.hypocentre_depths.to_dict("records") == [
-        {"depth": 5.0, "weight": 1.0}
-    ]
-    assert source.dispersion == 1.0
-    assert nshm.ds_source(CRU + 2).dispersion is None
-
-
-def test_ds_source_unknown(nshm: NSHMDB) -> None:
-    with pytest.raises(KeyError):
-        nshm.ds_source(CRU + 999_999)
-    with pytest.raises(KeyError):
-        nshm.ds_source(HIK + 1_000_000)
-
-
-def test_ds_sources(nshm: NSHMDB) -> None:
-    sources = nshm.ds_sources("crustal")
-    assert list(sources.columns) == [
-        "ds_source_id",
-        "nshm_source_id",
-        "lon",
-        "lat",
-        "upper_seismogenic_depth",
-        "lower_seismogenic_depth",
-        "dispersion",
-    ]
-    assert list(sources["ds_source_id"]) == [CRU + 1, CRU + 2]
-    assert list(sources["nshm_source_id"]) == ["cru000001", "cru000002"]
-    assert sources["dispersion"].iloc[0] == 1.0
-    assert pd.isna(sources["dispersion"].iloc[1])
-    assert list(nshm.ds_sources("slab")["ds_source_id"]) == [4_000_001]
-
-
 # mfds
 
 
@@ -548,7 +505,7 @@ def test_mfds_component_and_branch(nshm: NSHMDB) -> None:
 def test_mfds_ds_source_filter(nshm: NSHMDB) -> None:
     mfds = nshm.mfds("crustal", ds_source_id=CRU + 2)
     assert mfd_dict(mfds) == pytest.approx({(CRU + 2, 5.0): 0.8 * 1e-4 + 0.2 * 2e-4})
-    assert nshm.mfds("crustal", ds_source_id=CRU + 999_999).empty
+    assert nshm.mfds("crustal", ds_source_id=CRU + constants.OBJECT_BLOCK - 1).empty
 
 
 # DS ruptures
@@ -574,6 +531,8 @@ def test_ds_ruptures_id_and_rate(db_path: Path) -> None:
         assert list(ruptures.columns) == [
             "ds_rupture_id",
             "ds_source_id",
+            "lon",
+            "lat",
             "magnitude",
             "strike",
             "dip",
@@ -587,9 +546,10 @@ def test_ds_ruptures_id_and_rate(db_path: Path) -> None:
         assert ruptures["ds_rupture_id"].is_monotonic_increasing
         assert len(ruptures) == 2 * 2 * 2 + 1
         # M5.2, plane rank 2 (strike 18), depth rank 1 (5 km).
-        row = ruptures.set_index("ds_rupture_id").loc[
-            (CRU + 1) * 100_000 + 520 * 100 + 2 * 10 + 1
-        ]
+        expected_id = ids.ds_rupture_id(
+            pd.Series([CRU + 1]), pd.Series([5.2]), pd.Series([2]), pd.Series([1])
+        ).iloc[0]
+        row = ruptures.set_index("ds_rupture_id").loc[expected_id]
         assert (row["strike"], row["hypocentre_depth"]) == (18, 5)
         assert row["rate"] == pytest.approx((0.8 * 5e-4 + 0.2 * 1e-3) * 0.75 * 0.6)
         mfds = nshm.mfds("crustal")
@@ -602,6 +562,22 @@ def test_ds_ruptures_id_and_rate(db_path: Path) -> None:
         assert one.equals(
             ruptures[ruptures["ds_source_id"] == CRU + 1].reset_index(drop=True)
         )
+
+
+def test_ds_ruptures_location(db_path: Path) -> None:
+    with closing(sqlite3.connect(db_path)) as connection:
+        locations = pd.read_sql(
+            "SELECT ds_source_id, lon, lat FROM ds_source", connection
+        ).set_index("ds_source_id")
+    with NSHMDB(db_path) as nshm:
+        for component in ("crustal", "slab"):
+            ruptures = nshm.ds_ruptures(component)
+            expected = locations.loc[ruptures["ds_source_id"]]
+            assert ruptures["lon"].tolist() == expected["lon"].tolist()
+            assert ruptures["lat"].tolist() == expected["lat"].tolist()
+        assert (nshm.ds_ruptures("crustal")["lon"] == 172.0).any()
+        one = nshm.ds_ruptures("crustal", ds_source_id=CRU + 1)
+        assert set(zip(one["lon"], one["lat"])) == {(172.0, -43.0)}
 
 
 def test_ds_ruptures_known_id(nshm: NSHMDB) -> None:

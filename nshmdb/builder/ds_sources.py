@@ -4,11 +4,12 @@ import io
 import sqlite3
 import zipfile
 from collections.abc import Iterator
+from typing import NamedTuple
 from xml.etree import ElementTree
 
 import numpy as np
 
-from . import ids
+from .. import ids
 
 MFD_BIN_WIDTH = 0.1
 """Bin width for Gutenberg-Richter MFDs: `width_of_mfd_bin` of the NSHM v1.0.4
@@ -16,6 +17,32 @@ OpenQuake configuration (nzshm-model, oq_config_nshm_v1.0.4.json)."""
 
 NRML = "{http://openquake.org/xmlns/nrml/0.4}"
 GML = "{http://www.opengis.net/gml}"
+
+
+class Geometry(NamedTuple):
+    """The geometry of a DS source.
+
+    Attributes
+    ----------
+    lon, lat : float
+        The location, in degrees.
+    upper_depth, lower_depth : float
+        The seismogenic depth range, in km.
+    dispersion : float | None
+        The negative binomial dispersion. None means Poisson.
+    nodal_planes : tuple[tuple[float, float, float, float], ...]
+        (strike, dip, rake, weight) of each nodal plane.
+    hypocentre_depths : tuple[tuple[float, float], ...]
+        (depth, weight) of each hypocentre depth.
+    """
+
+    lon: float
+    lat: float
+    upper_depth: float
+    lower_depth: float
+    dispersion: float | None
+    nodal_planes: tuple[tuple[float, float, float, float], ...]
+    hypocentre_depths: tuple[tuple[float, float], ...]
 
 
 def truncated_gr_bins(
@@ -62,7 +89,7 @@ def truncated_gr_bins(
 
 def read_ds_sources(
     nrml: bytes,
-) -> Iterator[tuple[str, tuple, list[tuple[float, float]]]]:
+) -> Iterator[tuple[str, Geometry, list[tuple[float, float]]]]:
     """Read the DS sources of an NRML 0.4 source model.
 
     Parameters
@@ -72,11 +99,9 @@ def read_ds_sources(
 
     Yields
     ------
-    tuple[str, tuple, list[tuple[float, float]]]
-        For each DS source: the NRML source id; the geometry (lon, lat, upper and
-        lower seismogenic depth, dispersion, nodal planes, hypocentre depths);
-        and the MFD bins (magnitude, rate). The dispersion is None for a
-        Poisson DS source.
+    tuple[str, Geometry, list[tuple[float, float]]]
+        For each DS source: the NRML source id, the geometry and the MFD bins
+        (magnitude, rate). The dispersion is None for a Poisson DS source.
 
     Raises
     ------
@@ -95,7 +120,7 @@ def read_ds_sources(
                 raise ValueError(
                     f"DS source {nshm_source_id} has unknown occurrence model {tom}"
                 )
-        geometry = (
+        geometry = Geometry(
             lon,
             lat,
             float(source.findtext(f"{NRML}pointGeometry/{NRML}upperSeismoDepth", "")),
@@ -160,7 +185,7 @@ def insert_ds_sources(
         If the DS source geometry or dispersion differs between files, or a
         source id is not a 3-letter prefix and digits.
     """
-    reference = None
+    reference: dict[str, Geometry] | None = None
     for toshi_id, ds_rate_set_id, data in source_models:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             (name,) = (n for n in archive.namelist() if n.endswith(".xml"))
@@ -169,20 +194,30 @@ def insert_ds_sources(
             nshm_source_id: source_geometry
             for nshm_source_id, source_geometry, _ in sources
         }
+        if reference is not None and geometry != reference:
+            raise ValueError(f"DS source geometry differs in {toshi_id}")
+        ds_source_ids = {
+            nshm_source_id: ids.object_id(
+                component_id, ids.source_number(nshm_source_id), "DS source number"
+            )
+            for nshm_source_id in geometry
+        }
         if reference is None:
+            # The first file is the reference geometry.
             reference = geometry
-            ds_source_ids = {
-                nshm_source_id: ids.object_id(
-                    component_id,
-                    ids.source_number(nshm_source_id),
-                    "DS source number",
-                )
-                for nshm_source_id in geometry
-            }
             db.executemany(
                 "INSERT INTO ds_source VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    (ds_source_ids[n], component_id, n, *g[:5])
+                    (
+                        ds_source_ids[n],
+                        component_id,
+                        n,
+                        g.lon,
+                        g.lat,
+                        g.upper_depth,
+                        g.lower_depth,
+                        g.dispersion,
+                    )
                     for n, g in geometry.items()
                 ),
             )
@@ -191,7 +226,7 @@ def insert_ds_sources(
                 (
                     (ds_source_ids[n], *plane)
                     for n, g in geometry.items()
-                    for plane in g[5]
+                    for plane in g.nodal_planes
                 ),
             )
             db.executemany(
@@ -199,11 +234,9 @@ def insert_ds_sources(
                 (
                     (ds_source_ids[n], *depth)
                     for n, g in geometry.items()
-                    for depth in g[6]
+                    for depth in g.hypocentre_depths
                 ),
             )
-        elif geometry != reference:
-            raise ValueError(f"DS source geometry differs in {toshi_id}")
 
         db.executemany(
             "INSERT INTO ds_mfd_bin VALUES (?, ?, ?, ?)",

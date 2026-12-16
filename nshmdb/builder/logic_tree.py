@@ -5,8 +5,8 @@ import re
 import sqlite3
 from typing import Any
 
-from .. import constants
-from . import ds_sources, fault_sources, ids
+from .. import constants, ids
+from . import ds_sources, fault_sources
 
 COMPONENTS = {
     "CRU": (constants.Component.crustal, "Active Shallow Crust"),
@@ -105,11 +105,14 @@ def insert_component(
         (component_id, name, tectonic_region_type),
     )
     # The ids follow the rank of the tag, so they do not depend on the API order.
-    for rank, branch in enumerate(sorted(branches, key=lambda b: b["tag"]), 1):
-        branch["branch_id"] = ids.rank_id(component_id, rank, "Branch")
+    by_tag = sorted(branches, key=lambda b: b["tag"])
+    branch_ids = {
+        b["tag"]: ids.rank_id(component_id, rank, "Branch")
+        for rank, b in enumerate(by_tag, 1)
+    }
     # Rate sets: one per NRML file, ranked by the smallest tag of the branches that use it.
     first_tag: dict[str, str] = {}
-    for branch in sorted(branches, key=lambda b: b["tag"]):
+    for branch in by_tag:
         first_tag.setdefault(branch["distributed"]["nrml_id"], branch["tag"])
     ds_rate_set_ids = {
         toshi_id: ids.rank_id(component_id, rank, "DS rate set")
@@ -121,8 +124,14 @@ def insert_component(
         fault_sources.insert_fault_sources(
             db,
             component_id,
-            fault_branches,
-            (download(b["inversion"]["inversion_id"]) for b in fault_branches),
+            (
+                (
+                    branch_ids[b["tag"]],
+                    b["tag"],
+                    download(b["inversion"]["inversion_id"]),
+                )
+                for b in fault_branches
+            ),
             rake=RAKES.get(name),
         )
     ds_sources.insert_ds_sources(
@@ -151,7 +160,7 @@ def insert_component(
         f"INSERT INTO branch ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
         (
             (
-                b["branch_id"],
+                branch_ids[b["tag"]],
                 component_id,
                 b["weight"],
                 ds_rate_set_ids[b["distributed"]["nrml_id"]],

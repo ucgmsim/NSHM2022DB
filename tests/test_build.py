@@ -7,10 +7,12 @@ from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
+import pandas as pd
 import pytest
 
-from nshmdb import constants
-from nshmdb.builder import build, ds_sources, ids, logic_tree, weka
+from nshmdb import constants, ids
+from nshmdb.builder import build, ds_sources, logic_tree, weka
 
 # Fixture builders
 
@@ -543,9 +545,13 @@ def test_component_ids(db: sqlite3.Connection) -> None:
 
 def test_id_formulas(db: sqlite3.Connection) -> None:
     for table, number, block in (
-        ("fault", "nshm_parent_id", 1_000_000),
-        ("fault_rupture", "nshm_rupture_index", 1_000_000),
-        ("ds_source", "CAST(substr(nshm_source_id, 4) AS INTEGER)", 1_000_000),
+        ("fault", "nshm_parent_id", constants.OBJECT_BLOCK),
+        ("fault_rupture", "nshm_rupture_index", constants.OBJECT_BLOCK),
+        (
+            "ds_source",
+            "CAST(substr(nshm_source_id, 4) AS INTEGER)",
+            constants.OBJECT_BLOCK,
+        ),
     ):
         assert db.execute(
             f"SELECT COUNT(*) FROM {table} WHERE {table}_id != component_id * {block} + {number}"
@@ -553,7 +559,7 @@ def test_id_formulas(db: sqlite3.Connection) -> None:
     # A fault section has no component_id: it follows from the fault.
     assert db.execute(
         "SELECT COUNT(*) FROM fault_section JOIN fault USING (fault_id) "
-        "WHERE fault_section_id != component_id * 1000000 + fault_section.nshm_fault_id"
+        f"WHERE fault_section_id != component_id * {constants.OBJECT_BLOCK} + fault_section.nshm_fault_id"
     ).fetchone() == (0,)
     assert db.execute(
         "SELECT fault_rupture_id, nshm_rupture_index FROM fault_rupture WHERE component_id = 1 AND nshm_rupture_index = 3"
@@ -617,8 +623,8 @@ def test_ids_do_not_depend_on_input_order(run_build: Callable) -> None:
     ("function", "args"),
     [
         (ids.object_id, (1, -1, "x")),
-        (ids.object_id, (1, 1_000_000, "x")),
-        (ids.rank_id, (1, 100, "x")),
+        (ids.object_id, (1, constants.OBJECT_BLOCK, "x")),
+        (ids.rank_id, (1, constants.RANK_BLOCK, "x")),
     ],
 )
 def test_id_out_of_range(function: Callable, args: tuple) -> None:
@@ -629,6 +635,36 @@ def test_id_out_of_range(function: Callable, args: tuple) -> None:
 def test_id_limits() -> None:
     assert ids.object_id(4, 999_999, "x") == 4_999_999
     assert ids.rank_id(4, 99, "x") == 499
+
+
+def test_ds_rupture_id() -> None:
+    result = ids.ds_rupture_id(
+        pd.Series([1_000_001, 1_000_001]),
+        pd.Series([5.05, 5.2]),
+        pd.Series([1, 2]),
+        pd.Series([2, 1]),
+    )
+    assert list(result) == [100_000_150_512, 100_000_152_021]
+    assert result.dtype == np.int64
+
+
+@pytest.mark.parametrize(
+    ("magnitude", "plane_rank", "message"),
+    [
+        (5.0, 10, "10 or more"),
+        (5.004, 1, "whole number of hundredths"),
+    ],
+)
+def test_ds_rupture_id_out_of_range(
+    magnitude: float, plane_rank: int, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        ids.ds_rupture_id(
+            pd.Series([1_000_001]),
+            pd.Series([magnitude]),
+            pd.Series([plane_rank]),
+            pd.Series([1]),
+        )
 
 
 @pytest.mark.parametrize("parent", [-1, 1_000_000])
