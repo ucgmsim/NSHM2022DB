@@ -16,7 +16,7 @@ from test_build import (  # noqa: F401
 )
 
 from nshmdb import constants, ids
-from nshmdb.read import NSHMDB, Component, FaultSection, Rupture
+from nshmdb.read import NSHMDB, Component, DSRupture, FaultSection, Rupture
 from source_modelling.sources import Fault
 
 HIK_TAGS = (
@@ -581,6 +581,62 @@ def test_ds_ruptures_known_id(nshm: NSHMDB) -> None:
     ]
 
 
+def test_ds_rupture_equals_ds_ruptures(db_path: Path) -> None:
+    edit_db(
+        db_path,
+        f"INSERT INTO ds_nodal_plane VALUES ({CRU + 1}, 10, 80, 100, 0.25)",
+        f"INSERT INTO ds_hypocentre_depth VALUES ({CRU + 1}, 10, 0.4)",
+    )
+    with NSHMDB(db_path) as nshm:
+        for component in ("crustal", "hikurangi", "slab"):
+            ruptures = nshm.ds_ruptures(component=component)
+            for row in ruptures.to_dict("records"):
+                rupture = nshm.ds_rupture(row["ds_rupture_id"])
+                assert isinstance(rupture, DSRupture)
+                assert type(rupture.ds_rupture_id) is int
+                assert rupture.component == component
+                for column, value in row.items():
+                    if column != "rate":
+                        assert getattr(rupture, column) == value, column
+
+
+def test_ds_rupture_uses_indexes(nshm: NSHMDB) -> None:
+    ds_rupture_id = int(nshm.ds_ruptures(component="crustal")["ds_rupture_id"].iloc[0])
+    nshm.connection.set_trace_callback((plans := []).append)
+    try:
+        nshm.ds_rupture(ds_rupture_id)
+    finally:
+        nshm.connection.set_trace_callback(None)
+    assert len(plans) == 4
+    for statement in plans:
+        plan = "\n".join(
+            row[3] for row in nshm.connection.execute("EXPLAIN QUERY PLAN " + statement)
+        )
+        # The scan of the subquery runs over the few rate sets of the component.
+        assert "SCAN " not in plan.replace("SCAN (subquery", ""), plan
+
+
+@pytest.mark.parametrize(
+    "ds_rupture_id",
+    [
+        100000250011 + 100_000_000_000,  # unknown DS source
+        100000250021,  # depth rank above the count
+        100000250010,  # depth rank 0
+        100000250001,  # plane rank 0
+        100000250211,  # plane rank 2 is above the count
+    ],
+)
+def test_ds_rupture_unknown(nshm: NSHMDB, ds_rupture_id: int) -> None:
+    with pytest.raises(KeyError):
+        nshm.ds_rupture(ds_rupture_id)
+
+
+def test_ds_rupture_magnitude_is_not_a_bin(nshm: NSHMDB) -> None:
+    ds_rupture_id = int(nshm.ds_ruptures(component="crustal")["ds_rupture_id"].iloc[0])
+    with pytest.raises(KeyError):
+        nshm.ds_rupture(ds_rupture_id + 100)
+
+
 def test_ds_ruptures_branch(nshm: NSHMDB) -> None:
     branch = branch_id(nshm, CRU_TAG_GEOLOGIC)
     ruptures = nshm.ds_ruptures(branch_id=branch)
@@ -707,3 +763,16 @@ def test_schema_version_no_metadata_table_raises(tmp_path: Path) -> None:
     sqlite3.connect(path).close()
     with pytest.raises(ValueError, match="schema version none"):
         NSHMDB(path)
+
+
+def test_ds_rupture_seismogenic_depths(nshm: NSHMDB) -> None:
+    ds_rupture_id = int(nshm.ds_ruptures(component="crustal")["ds_rupture_id"].iloc[0])
+    rupture = nshm.ds_rupture(ds_rupture_id)
+    upper, lower = nshm.connection.execute(
+        "SELECT upper_seismogenic_depth, lower_seismogenic_depth FROM ds_source WHERE ds_source_id = ?",
+        (rupture.ds_source_id,),
+    ).fetchone()
+    assert (rupture.upper_seismogenic_depth, rupture.lower_seismogenic_depth) == (
+        upper,
+        lower,
+    )

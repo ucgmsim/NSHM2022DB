@@ -648,6 +648,14 @@ def test_ds_rupture_id() -> None:
     assert result.dtype == np.int64
 
 
+def test_split_ds_rupture_id() -> None:
+    assert ids.split_ds_rupture_id(100_000_150_512) == (1_000_001, 505, 1, 2)
+    ds_rupture_id = ids.ds_rupture_id(
+        pd.Series([2_000_042]), pd.Series([7.95]), pd.Series([9]), pd.Series([3])
+    ).iloc[0]
+    assert ids.split_ds_rupture_id(ds_rupture_id) == (2_000_042, 795, 9, 3)
+
+
 @pytest.mark.parametrize(
     ("magnitude", "plane_rank", "message"),
     [

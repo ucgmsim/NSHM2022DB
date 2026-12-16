@@ -50,6 +50,7 @@ with NSHMDB("nshmdb.db") as db:
     one = db.ruptures(branch_id=int(branches["branch_id"].iloc[0]))  # rates of one branch
     mfds = db.mfds(component="hikurangi")  # weighted mean MFDs of the DS sources
     point_ruptures = db.ds_ruptures(component="hikurangi")  # magnitude, plane and depth combinations
+    point = db.ds_rupture(100000150512)  # one DS rupture by ds_rupture_id, without its rate
 ```
 
 `NSHMDB` checks the `schema_version` in the metadata when it opens a file. It raises `ValueError` if the version differs from the version of the package.

@@ -9,6 +9,7 @@ with NSHMDB("nshmdb.db") as db:
     rupture = db.rupture(1071072)  # fault_rupture_id
     faults = rupture.faults  # dict of fault name to source_modelling Fault
     large = db.ruptures(component="crustal", min_magnitude=7.5)  # weighted mean rates
+    point = db.ds_rupture(100000150512)  # ds_rupture_id, without its rate
 ```
 
 ## Conventions
@@ -39,6 +40,7 @@ with NSHMDB("nshmdb.db") as db:
 | `fault_sections(component)` | DataFrame. One row per fault section, with the fields of `FaultSection`. |
 | `mfds(branch_id=None, component=None)` | DataFrame. One row per magnitude bin: `ds_source_id`, `magnitude` (bin centre) and `rate`. Give exactly one argument. `branch_id` returns the rates of that branch. `component` returns the weighted mean rates over all branches of the component. These rates give the mean hazard of the component, because hazard is linear in the rates. |
 | `ds_ruptures(branch_id=None, component=None)` | DataFrame. One row per DS rupture: `ds_rupture_id`, `ds_source_id`, `lon`, `lat` (the location of the DS source), `magnitude`, `strike`, `dip`, `rake`, `hypocentre_depth` and `rate`. Sorted by `ds_rupture_id`. The arguments have the same meaning as in `mfds`. |
+| `ds_rupture(ds_rupture_id)` | `DSRupture`. It reads only the rows of one DS source, so it is fast for a few ruptures. It has no rate, because the rate depends on the branch. |
 
 ## DS ruptures
 
@@ -55,13 +57,16 @@ ds_rupture_id = ds_source_id * 100_000 + round(magnitude * 100) * 100 + plane_ra
 
 For example, DS source 1000001 at magnitude 5.05, with plane rank 1 and depth rank 2, has `ds_rupture_id` 100000150512. The ID is stable for a given `nshm_version` and `schema_version`.
 
-The method raises `ValueError` if a DS source has 10 or more nodal planes or hypocentre depths, or if a magnitude is not a whole number of hundredths.
+`ds_rupture` decodes the ranks in the ID and reads the nodal plane and the depth with that rank. It raises `KeyError` if the DS source, the nodal plane, the depth or the magnitude does not exist. The magnitude must be an MFD bin of the DS source in some rate set of its component.
+
+`ds_ruptures` raises `ValueError` if a DS source has 10 or more nodal planes or hypocentre depths, or if a magnitude is not a whole number of hundredths.
 
 ## Dataclasses
 
 | Dataclass | Fields | Geometry |
 |---|---|---|
 | `FaultSection` | `fault_section_id`, `nshm_fault_id`, `fault_name`, `name`, `trace` ((n, 2) array of lon, lat), `dip`, `dip_direction`, `rake`, `upper_depth`, `lower_depth` | `planes`: one `source_modelling` `Plane` per trace segment. |
+| `DSRupture` | `ds_rupture_id`, `ds_source_id`, `nshm_source_id`, `component`, `lon`, `lat`, `upper_seismogenic_depth`, `lower_seismogenic_depth`, `magnitude`, `strike`, `dip`, `rake`, `hypocentre_depth` | None. The dataclass is frozen. |
 | `Rupture` | `component`, `fault_rupture_id`, `nshm_rupture_index`, `magnitude`, `rake`, `area`, `length`, `sections` (fault sections in rupture order) | `faults`: a dict of name to `source_modelling` `Fault`. `fault_parts`: the fault sections of each fault, with the same keys. |
 
 ## Fault geometry

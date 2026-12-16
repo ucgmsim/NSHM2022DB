@@ -147,3 +147,28 @@ def ds_rupture_id(
         + plane_rank * PLANE_BLOCK
         + depth_rank
     )
+
+
+def split_ds_rupture_id(ds_rupture_id: int) -> tuple[int, int, int, int]:
+    """Split a DS rupture id into its parts, the inverse of `ds_rupture_id`.
+
+    Parameters
+    ----------
+    ds_rupture_id : int
+        The DS rupture id.
+
+    Returns
+    -------
+    ds_source_id : int
+        The DS source id.
+    hundredths : int
+        The magnitude in hundredths, ``round(magnitude * 100)``.
+    plane_rank : int
+        The nodal plane rank. It is 0 if `ds_rupture_id` is not valid.
+    depth_rank : int
+        The hypocentre depth rank. It is 0 if `ds_rupture_id` is not valid.
+    """
+    ds_source_id, rest = divmod(int(ds_rupture_id), DS_SOURCE_BLOCK)
+    hundredths, rest = divmod(rest, HUNDREDTHS_BLOCK)
+    plane_rank, depth_rank = divmod(rest, PLANE_BLOCK)
+    return ds_source_id, hundredths, plane_rank, depth_rank
