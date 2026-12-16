@@ -21,17 +21,17 @@ The ids derive from the GNS numbers. The build does not depend on the order of t
 | `fault_id` | `component_id * 1000000 + nshm_parent_id` |
 | `fault_section_id` | `component_id * 1000000 + nshm_fault_id` |
 | `fault_rupture_id` | `component_id * 1000000 + nshm_rupture_index` |
-| `point_source_id` | `component_id * 1000000 + n`, where `n` is the number in `nshm_source_id` |
+| `ds_source_id` | `component_id * 1000000 + n`, where `n` is the number in `nshm_source_id` |
 | `branch_id` | `component_id * 100 + rank`, where `rank` is the 1-based position of `nshm_tag` among the sorted `nshm_tag` values of the component |
-| `point_source_rate_set_id` | `component_id * 100 + rank`, where `rank` is the 1-based position of the rate set when the rate sets of the component are ordered by the smallest `nshm_tag` of the branches that use them |
+| `ds_rate_set_id` | `component_id * 100 + rank`, where `rank` is the 1-based position of the rate set when the rate sets of the component are ordered by the smallest `nshm_tag` of the branches that use them |
 
-For example, the crustal rupture with `Rupture Index` 71072 has `fault_rupture_id` 1071072. The point source `hik000001` has `point_source_id` 2000001.
+For example, the crustal rupture with `Rupture Index` 71072 has `fault_rupture_id` 1071072. The DS source `hik000001` has `ds_source_id` 2000001.
 
 The build stops with an error in these cases:
 
 - An NSHM number is negative or is 1,000,000 or more.
 - A rank is 100 or more.
-- A point source id is not a 3-letter prefix and digits, for example `cru000001`.
+- A DS source id is not a 3-letter prefix and digits, for example `cru000001`.
 
 The `nshm_*` columns hold the GNS ids for reference only. The database and the read API use the internal ids. Use the `nshm_*` columns only to compare with GNS or OpenQuake output.
 
@@ -42,7 +42,7 @@ The meaning of the `nshm_*` columns:
 | `nshm_parent_id` | `fault` | `ParentID` |
 | `nshm_fault_id` | `fault_section` | `FaultID`. GNS calls a fault section a "fault" and a fault a "parent". |
 | `nshm_rupture_index` | `fault_rupture` | `Rupture Index` |
-| `nshm_source_id` | `point_source` | The `id` of the NRML `pointSource`. OpenQuake calls it the source id. |
+| `nshm_source_id` | `ds_source` | The `id` of the NRML `pointSource`. OpenQuake calls it the source id. |
 | `nshm_tag` | `branch` | The branch tag |
 
 ## 2. Overview
@@ -51,8 +51,8 @@ Eleven tables in four groups:
 
 1. **Logic tree:** `component`, `branch`.
 2. **Fault source geometry:** `fault`, `fault_section`, `fault_rupture`, `fault_rupture_section`.
-3. **Point source geometry:** `point_source`, `nodal_plane`, `hypocentre_depth`.
-4. **Rates:** `fault_rupture_rate`, `mfd_bin`.
+3. **DS source geometry:** `ds_source`, `ds_nodal_plane`, `ds_hypocentre_depth`.
+4. **Rates:** `fault_rupture_rate`, `ds_mfd_bin`.
 
 A `metadata` key-value table holds the build information. One view, `logic_tree_path`, gives the logic tree paths (section 8). The metadata table and the view are not in the diagrams.
 
@@ -67,13 +67,13 @@ erDiagram
     fault_rupture ||--|{ fault_rupture_section : "made of"
     fault_section ||--o{ fault_rupture_section : "in"
 
-    component ||--|{ point_source : "has"
-    point_source ||--|{ nodal_plane : "has"
-    point_source ||--|{ hypocentre_depth : "has"
+    component ||--|{ ds_source : "has"
+    ds_source ||--|{ ds_nodal_plane : "has"
+    ds_source ||--|{ ds_hypocentre_depth : "has"
 
     branch ||--o{ fault_rupture_rate : "gives"
     fault_rupture ||--|{ fault_rupture_rate : "has"
-    point_source ||--o{ mfd_bin : "has"
+    ds_source ||--o{ ds_mfd_bin : "has"
 ```
 
 ## 3. Logic tree
@@ -93,7 +93,7 @@ erDiagram
         INTEGER component_id FK
         REAL weight
         TEXT deformation_model "NULL for slab"
-        INTEGER point_source_rate_set_id "shared by branches"
+        INTEGER ds_rate_set_id "shared by branches"
         INTEGER time_dependent "crustal only, 0 or 1"
         REAL b_value "NULL for slab"
         REAL m5_rate "NULL for slab"
@@ -126,7 +126,7 @@ One row per branch. 49 rows. The branch parameters are columns, so that you can 
 | `component_id` | INTEGER FK | |
 | `weight` | REAL | The weights of the branches of a component sum to 1. |
 | `deformation_model` | TEXT NULL | The deformation model name in the NSHM branch tag: `geologic`, `geodetic`, `TL` or `0.7`. `NULL` for `slab`. |
-| `point_source_rate_set_id` | INTEGER | Identifies the point source rate set of the branch: the MFDs from one NRML point source file. It has no table and no foreign key. `mfd_bin` holds the rows of the set. Several branches share one, because the MFDs depend only on `b_value`, `m5_rate` and `rate_scaling`. |
+| `ds_rate_set_id` | INTEGER | Identifies the DS rate set of the branch: the MFDs from one NRML DS source file. It has no table and no foreign key. `ds_mfd_bin` holds the rows of the set. Several branches share one, because the MFDs depend only on `b_value`, `m5_rate` and `rate_scaling`. |
 | `time_dependent` | INTEGER NULL | 1 or 0. `crustal` only. |
 | `b_value`, `m5_rate`, `scaling_constant`, `rate_scaling` | REAL NULL | `NULL` for `slab`. |
 | `slab_rate_model` | TEXT NULL | `slab` only. |
@@ -134,9 +134,9 @@ One row per branch. 49 rows. The branch parameters are columns, so that you can 
 | `nshm_tag` | TEXT | The NSHM branch tag, for example `[dmgeodetic, tdFalse, bN[0.823, 2.7], C4.2, s0.66]`. Unique in a component. Provenance only. |
 | `coupled_branch_id` | INTEGER FK NULL | `hikurangi` only: the puysegur branch with the same `rate_scaling` rank. `NULL` for all other branches. The path weight uses the hikurangi weight only. See section 3.2 of [Structure](Structure.md). |
 
-### Point source rate set
+### DS rate set
 
-A point source rate set is the MFDs of all point sources of a component, from one NRML point source file. It has no table. The column `point_source_rate_set_id` of `branch` and of `mfd_bin` identifies it. The ID is `component_id * 100 + rank` (section 1.1), so it is unique across all components. There are 22 point source rate sets (9 crustal, 9 hikurangi, 3 puysegur, 1 slab). Several branches can share one. Thus the MFDs are stored once per file, not once per branch.
+A DS rate set is the MFDs of all DS sources of a component, from one NRML DS source file. It has no table. The column `ds_rate_set_id` of `branch` and of `ds_mfd_bin` identifies it. The ID is `component_id * 100 + rank` (section 1.1), so it is unique across all components. There are 22 DS rate sets (9 crustal, 9 hikurangi, 3 puysegur, 1 slab). Several branches can share one. Thus the MFDs are stored once per file, not once per branch.
 
 ## 4. Fault source geometry
 
@@ -219,18 +219,18 @@ The geometry as the NSHM defines it. The read API builds planes from it.
 | `area` | REAL | km². The area in the NSHM file. It includes the reduction for aseismic slip. |
 | `length` | REAL | km. |
 
-`fault_rupture` holds the fault ruptures. Point sources have no rupture table. `fault_rupture_section` lists the fault sections of a fault rupture. `position` is the order in the NSHM file, from 0. The primary key is (`fault_rupture_id`, `position`).
+`fault_rupture` holds the fault ruptures. DS sources have no rupture table. `fault_rupture_section` lists the fault sections of a fault rupture. `position` is the order in the NSHM file, from 0. The primary key is (`fault_rupture_id`, `position`).
 
-## 5. Point source geometry
+## 5. DS source geometry
 
 ```mermaid
 erDiagram
-    component ||--|{ point_source : "has"
-    point_source ||--|{ nodal_plane : "has"
-    point_source ||--|{ hypocentre_depth : "has"
+    component ||--|{ ds_source : "has"
+    ds_source ||--|{ ds_nodal_plane : "has"
+    ds_source ||--|{ ds_hypocentre_depth : "has"
 
-    point_source {
-        INTEGER point_source_id PK
+    ds_source {
+        INTEGER ds_source_id PK
         INTEGER component_id FK
         TEXT nshm_source_id "e.g. cru000001"
         REAL lon
@@ -239,34 +239,34 @@ erDiagram
         REAL lower_seismogenic_depth "km"
         REAL dispersion "NULL: Poisson"
     }
-    nodal_plane {
-        INTEGER point_source_id PK, FK
+    ds_nodal_plane {
+        INTEGER ds_source_id PK, FK
         REAL strike PK
         REAL dip PK
         REAL rake PK
         REAL weight
     }
-    hypocentre_depth {
-        INTEGER point_source_id PK, FK
+    ds_hypocentre_depth {
+        INTEGER ds_source_id PK, FK
         REAL depth PK "km"
         REAL weight
     }
 ```
 
-### `point_source`
+### `ds_source`
 
 | Column | Type | Description |
 |---|---|---|
-| `point_source_id` | INTEGER PK | |
+| `ds_source_id` | INTEGER PK | |
 | `component_id` | INTEGER FK | |
 | `nshm_source_id` | TEXT | The `id` of the `pointSource` in the NRML file (OpenQuake: source id), for example `cru000001`. Unique in a component. |
-| `lon`, `lat` | REAL | Degrees, as in the file. Some slab point sources east of 180° have `lon` < 0. |
+| `lon`, `lat` | REAL | Degrees, as in the file. Some slab DS sources east of 180° have `lon` < 0. |
 | `upper_seismogenic_depth`, `lower_seismogenic_depth` | REAL | km. |
-| `dispersion` | REAL NULL | The dispersion of the negative binomial occurrence model (OpenQuake `alpha`). Must be > 0. `NULL` means the point source is Poisson. Only crustal point sources have a value. It is the same in all NRML files. |
+| `dispersion` | REAL NULL | The dispersion of the negative binomial occurrence model (OpenQuake `alpha`). Must be > 0. `NULL` means the DS source is Poisson. Only crustal DS sources have a value. It is the same in all NRML files. |
 
-### `nodal_plane` and `hypocentre_depth`
+### `ds_nodal_plane` and `ds_hypocentre_depth`
 
-The weights of each point source sum to 1. The primary keys are (`point_source_id`, `strike`, `dip`, `rake`) and (`point_source_id`, `depth`).
+The weights of each DS source sum to 1. The primary keys are (`ds_source_id`, `strike`, `dip`, `rake`) and (`ds_source_id`, `depth`).
 
 ## 6. Rates
 
@@ -274,16 +274,16 @@ The weights of each point source sum to 1. The primary keys are (`point_source_i
 erDiagram
     branch ||--o{ fault_rupture_rate : "gives"
     fault_rupture ||--|{ fault_rupture_rate : "has"
-    point_source ||--o{ mfd_bin : "has"
+    ds_source ||--o{ ds_mfd_bin : "has"
 
     fault_rupture_rate {
         INTEGER branch_id PK, FK
         INTEGER fault_rupture_id PK, FK
         REAL rate "> 0"
     }
-    mfd_bin {
-        INTEGER point_source_rate_set_id PK "one per NRML file"
-        INTEGER point_source_id PK, FK
+    ds_mfd_bin {
+        INTEGER ds_rate_set_id PK "one per NRML file"
+        INTEGER ds_source_id PK, FK
         REAL magnitude PK "bin centre"
         REAL rate "> 0"
     }
@@ -292,7 +292,7 @@ erDiagram
 | Table | Primary key | Values | Notes |
 |---|---|---|---|
 | `fault_rupture_rate` | (`branch_id`, `fault_rupture_id`) | `rate` | One row per branch and rupture. Only rates > 0. |
-| `mfd_bin` | (`point_source_rate_set_id`, `point_source_id`, `magnitude`) | `rate` | `point_source_rate_set_id` identifies the point source rate set (no foreign key). `magnitude` is the bin centre. Only rates > 0. Gutenberg-Richter MFDs (slab) are converted to bins of width `metadata.mfd_bin_width`. |
+| `ds_mfd_bin` | (`ds_rate_set_id`, `ds_source_id`, `magnitude`) | `rate` | `ds_rate_set_id` identifies the DS rate set (no foreign key). `magnitude` is the bin centre. Only rates > 0. Gutenberg-Richter MFDs (slab) are converted to bins of width `metadata.mfd_bin_width`. |
 
 ## 7. Metadata
 
@@ -319,8 +319,8 @@ The primary keys cover the lookups by rate set. These indexes cover the other lo
 | `fault_section (fault_id)` | The fault sections of a fault. |
 | `fault_rupture_section (fault_section_id)` | The ruptures that contain a fault section. |
 | `fault_rupture_rate (fault_rupture_id)` | The rates of a rupture in all branches. |
-| `point_source (lat, lon)` | The point sources in an area. |
-| `UNIQUE (component_id, nshm_*)` on `fault`, `fault_rupture`, `point_source` | Lookup by the GNS id. |
+| `ds_source (lat, lon)` | The DS sources in an area. |
+| `UNIQUE (component_id, nshm_*)` on `fault`, `fault_rupture`, `ds_source` | Lookup by the GNS id. |
 
 `fault_section` has no `component_id`. Its primary key is derived from `nshm_fault_id` and the component, so `nshm_fault_id` is unique in a component.
 
@@ -347,32 +347,32 @@ WHERE c.name = 'crustal'
 GROUP BY r.fault_rupture_id;
 ```
 
-The weighted mean MFD of each crustal point source. Several branches share one point source rate set. Sum the branch weights of each rate set first, then multiply by the rate:
+The weighted mean MFD of each crustal DS source. Several branches share one DS rate set. Sum the branch weights of each rate set first, then multiply by the rate:
 
 ```sql
-SELECT ps.point_source_id, m.magnitude, SUM(w.weight * m.rate) AS rate
-FROM mfd_bin m
+SELECT ps.ds_source_id, m.magnitude, SUM(w.weight * m.rate) AS rate
+FROM ds_mfd_bin m
 JOIN (
-    SELECT point_source_rate_set_id, SUM(weight) AS weight
+    SELECT ds_rate_set_id, SUM(weight) AS weight
     FROM branch
-    GROUP BY point_source_rate_set_id
-) AS w USING (point_source_rate_set_id)
-JOIN point_source ps USING (point_source_id)
+    GROUP BY ds_rate_set_id
+) AS w USING (ds_rate_set_id)
+JOIN ds_source ps USING (ds_source_id)
 JOIN component c ON c.component_id = ps.component_id
 WHERE c.name = 'crustal'
-GROUP BY ps.point_source_id, m.magnitude;
+GROUP BY ps.ds_source_id, m.magnitude;
 ```
 
-The primary key of `mfd_bin` starts with `point_source_rate_set_id`. Always constrain the rate set. To read one point source, also filter on `m.point_source_id`: the query then reads only the rows of that point source. A query on `point_source_id` alone scans the whole table. The query on all crustal point sources takes a few seconds.
+The primary key of `ds_mfd_bin` starts with `ds_rate_set_id`. Always constrain the rate set. To read one DS source, also filter on `m.ds_source_id`: the query then reads only the rows of that DS source. A query on `ds_source_id` alone scans the whole table. The query on all crustal DS sources takes a few seconds.
 
-The MFD of each point source in the crustal branches with `b_value` 0.959:
+The MFD of each DS source in the crustal branches with `b_value` 0.959:
 
 ```sql
-SELECT b.branch_id, ps.point_source_id, m.magnitude, m.rate
+SELECT b.branch_id, ps.ds_source_id, m.magnitude, m.rate
 FROM branch b
 JOIN component c USING (component_id)
-JOIN mfd_bin m USING (point_source_rate_set_id)
-JOIN point_source ps USING (point_source_id)
+JOIN ds_mfd_bin m USING (ds_rate_set_id)
+JOIN ds_source ps USING (ds_source_id)
 WHERE c.name = 'crustal' AND b.b_value = 0.959;
 ```
 
@@ -393,7 +393,7 @@ The counts of the NSHM v1.0.4 database. The database file is about 95 MB.
 | `fault_rupture` | 7,162 (3,884 crustal, 1,645 hikurangi, 1,633 puysegur) |
 | `fault_rupture_section` | 292,033 |
 | `fault_rupture_rate` | 48,750 |
-| `point_source` | 33,053 |
-| `nodal_plane` | 58,297 |
-| `hypocentre_depth` | 86,177 |
-| `mfd_bin` | 2,423,960 |
+| `ds_source` | 33,053 |
+| `ds_nodal_plane` | 58,297 |
+| `ds_hypocentre_depth` | 86,177 |
+| `ds_mfd_bin` | 2,423,960 |

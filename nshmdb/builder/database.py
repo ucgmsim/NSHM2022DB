@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import constants
-from . import logic_tree, point_sources, weka
+from . import ds_sources, logic_tree, weka
 
 
 def build(
@@ -56,7 +56,7 @@ def build(
                     ("schema_version", str(constants.SCHEMA_VERSION)),
                     ("nshmdb_version", importlib.metadata.version("nshmdb")),
                     ("built_at", datetime.now(UTC).isoformat(timespec="seconds")),
-                    ("mfd_bin_width", str(point_sources.MFD_BIN_WIDTH)),
+                    ("mfd_bin_width", str(ds_sources.MFD_BIN_WIDTH)),
                 ],
             )
             for branch_set in branch_sets:

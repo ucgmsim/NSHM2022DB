@@ -3,17 +3,17 @@
 import re
 
 OBJECT_BLOCK = 1_000_000
-"""Ids of faults, fault sections, fault ruptures and point sources are
+"""Ids of faults, fault sections, fault ruptures and DS sources are
 ``component_id * OBJECT_BLOCK + <NSHM number>``."""
 
 RANK_BLOCK = 100
-"""Ids of branches and point source rate sets are ``component_id * RANK_BLOCK + rank``."""
+"""Ids of branches and DS rate sets are ``component_id * RANK_BLOCK + rank``."""
 
 _SOURCE_ID = re.compile(r"[A-Za-z]{3}(\d+)")
 
 
 def object_id(component_id: int, number: int, what: str) -> int:
-    """Return the id of a fault, fault section, fault rupture or point source.
+    """Return the id of a fault, fault section, fault rupture or DS source.
 
     Parameters
     ----------
@@ -41,7 +41,7 @@ def object_id(component_id: int, number: int, what: str) -> int:
 
 
 def rank_id(component_id: int, rank: int, what: str) -> int:
-    """Return the id of a branch or a point source rate set.
+    """Return the id of a branch or a DS rate set.
 
     Parameters
     ----------
@@ -68,7 +68,7 @@ def rank_id(component_id: int, rank: int, what: str) -> int:
 
 
 def source_number(source_id: str) -> int:
-    """Return the number in a NRML point source id.
+    """Return the number in a NRML DS source id.
 
     Parameters
     ----------
@@ -87,6 +87,6 @@ def source_number(source_id: str) -> int:
     """
     if (match := _SOURCE_ID.fullmatch(source_id)) is None:
         raise ValueError(
-            f"Point source id {source_id!r} is not a 3-letter prefix and digits"
+            f"DS source id {source_id!r} is not a 3-letter prefix and digits"
         )
     return int(match[1])

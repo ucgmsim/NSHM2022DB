@@ -23,11 +23,11 @@ flowchart TD
 The geometry of a component has two parts, one for each source type:
 
 - **Fault source geometry:** the faults, their fault sections and the fault ruptures. `slab` has none.
-- **Point source geometry:** the point sources, with their location, seismogenic depth range, nodal planes and hypocentre depths.
+- **DS source geometry:** the DS sources, with their location, seismogenic depth range, nodal planes and hypocentre depths.
 
 ## 2. Components
 
-| Component | Fault sources | Point sources | Tectonic region type |
+| Component | Fault sources | DS sources | Tectonic region type |
 |---|---|---|---|
 | `crustal` | Yes | Yes | Active Shallow Crust |
 | `hikurangi` | Yes | Yes | Subduction Interface |
@@ -130,30 +130,30 @@ The fault section geometry (trace, dip, dip direction, upper and lower depth, ra
 - **Rupture rates** depend on all varying branch parameters. Each branch has its own rupture rates. No two branches share them.
 - A rupture rate of zero means that the rupture does not occur in that branch. Most ruptures have a zero rate in most branches.
 
-## 5. Point sources
+## 5. DS sources
 
 ### 5.1 Geometry
 
 ```mermaid
 flowchart LR
-    PS[Point source] -- "1 to many,<br/>weights sum to 1" --> NP[Nodal plane]
+    PS[DS source] -- "1 to many,<br/>weights sum to 1" --> NP[Nodal plane]
     PS -- "1 to many,<br/>weights sum to 1" --> HD[Hypocentre depth]
 ```
 
-A point source has a location and a seismogenic depth range. It has a distribution of nodal planes and a distribution of hypocentre depths. It can have a dispersion (the negative binomial occurrence model). All of these are the same in all branches of a component.
+DS means distributed seismicity. NSHM models each DS source as a point source. A DS source has a location and a seismogenic depth range. It has a distribution of nodal planes and a distribution of hypocentre depths. It can have a dispersion (the negative binomial occurrence model). All of these are the same in all branches of a component.
 
 ### 5.2 Values that change between branches
 
 ```mermaid
 flowchart LR
-    B[Branch] -- "uses 1" --> PRS[Point source rate set]
-    PRS -- "MFD of<br/>each point source" --> PS[Point source]
+    B[Branch] -- "uses 1" --> PRS[DS rate set]
+    PRS -- "MFD of<br/>each DS source" --> PS[DS source]
 ```
 
-- **MFDs** depend only on `b_value`, `m5_rate` and `rate_scaling`. They do not depend on `deformation_model` or `time_dependent`. Thus several branches share one point source rate set.
-- **Occurrence model:** a point source is Poisson, unless it has a dispersion. Then it has a negative binomial occurrence model. The dispersion is the same in all branches. Only crustal point sources have a dispersion.
+- **MFDs** depend only on `b_value`, `m5_rate` and `rate_scaling`. They do not depend on `deformation_model` or `time_dependent`. Thus several branches share one DS rate set.
+- **Occurrence model:** a DS source is Poisson, unless it has a dispersion. Then it has a negative binomial occurrence model. The dispersion is the same in all branches. Only crustal DS sources have a dispersion.
 
-| Component | Branches | Point source rate sets | Branches per rate set |
+| Component | Branches | DS rate sets | Branches per rate set |
 |---|---|---|---|
 | `crustal` | 36 | 9 | 4 (one per `deformation_model` × `time_dependent`) |
 | `hikurangi` | 9 | 9 | 1 |
@@ -167,11 +167,11 @@ flowchart LR
     DM --> RR[Rupture rates]
     TD[time_dependent] --> RR
     BN["b_value, m5_rate"] --> RR
-    BN --> MFD[Point source MFDs]
+    BN --> MFD[DS source MFDs]
     S[rate_scaling] --> RR
     S --> MFD
     C[scaling_constant] --> MAG[Rupture magnitudes]
-    C --> MSR[Point source magnitude scaling relation]
+    C --> MSR[DS source magnitude scaling relation]
     SL["slab_rate_model,<br/>slab_depth_surfaces"] --> MFD
 ```
 
@@ -191,13 +191,13 @@ flowchart TB
         RU[Rupture] -- ordered --> FS
     end
 
-    subgraph PG[Point source geometry]
-        PS[Point source] --> NP[Nodal plane]
+    subgraph PG[DS source geometry]
+        PS[DS source] --> NP[Nodal plane]
         PS --> HD[Hypocentre depth]
     end
 
     subgraph RV[Rates]
-        PRS[Point source rate set] -- "MFD" --> PS
+        PRS[DS rate set] -- "MFD" --> PS
     end
 
     COMP --> FA
@@ -207,12 +207,12 @@ flowchart TB
     BR -- "1" --> PRS
 ```
 
-Every object in the geometry and in the rates belongs to one component. A branch has one point source rate set, identified by `point_source_rate_set_id`. The rupture rates belong to the branch.
+Every object in the geometry and in the rates belongs to one component. A branch has one DS rate set, identified by `ds_rate_set_id`. The rupture rates belong to the branch.
 
 The database ids of the objects derive from the GNS numbers and the component. Section 1.1 of [Schema](Schema.md) gives the formulas.
 
 ## 8. The rate of a branch and of a path
 
-- **Branch:** the earthquakes of a branch are its ruptures with their rupture rates and its point sources with their MFDs. The two source types add. The point source MFDs already contain the reduction near faults that avoids double counting with the fault sources.
+- **Branch:** the earthquakes of a branch are its ruptures with their rupture rates and its DS sources with their MFDs. The two source types add. The DS source MFDs already contain the reduction near faults that avoids double counting with the fault sources.
 - **Path:** the earthquakes of a path are the earthquakes of its four branches. The components add.
 - **Weighted mean rate:** for one component, the weighted mean rate of a rupture or of an MFD bin is the sum over the branches of the branch weight times the rate in that branch. A zero rate counts as zero.

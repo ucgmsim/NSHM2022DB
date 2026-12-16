@@ -23,9 +23,9 @@ CREATE TABLE branch (
     component_id INTEGER NOT NULL REFERENCES component,
     weight REAL NOT NULL CHECK (weight > 0),
     deformation_model TEXT, -- the dm token of the NSHM branch tag; NULL for slab
-    -- A point source rate set is the MFDs from one NRML point source file. The MFDs depend only on b_value, m5_rate and
+    -- A DS rate set is the MFDs from one NRML DS source file. The MFDs depend only on b_value, m5_rate and
     -- rate_scaling, so several branches share one rate set: the MFDs are stored once per file, not once per branch.
-    point_source_rate_set_id INTEGER NOT NULL, -- component_id * 100 + rank of the rate set by its smallest nshm_tag
+    ds_rate_set_id INTEGER NOT NULL, -- component_id * 100 + rank of the rate set by its smallest nshm_tag
     time_dependent INTEGER CHECK (time_dependent IN (0, 1)),
     b_value REAL,
     m5_rate REAL,
@@ -79,13 +79,13 @@ CREATE TABLE fault_rupture_section (
     PRIMARY KEY (fault_rupture_id, position)
 ) WITHOUT ROWID;
 
--- 3. Point source geometry
+-- 3. DS source geometry
 
-CREATE TABLE point_source (
-    point_source_id INTEGER PRIMARY KEY, -- component_id * 1000000 + the number in nshm_source_id
+CREATE TABLE ds_source (
+    ds_source_id INTEGER PRIMARY KEY, -- component_id * 1000000 + the number in nshm_source_id
     component_id INTEGER NOT NULL REFERENCES component,
     nshm_source_id TEXT NOT NULL, -- the id of the NRML pointSource (OpenQuake: source id), e.g. cru000001
-    lon REAL NOT NULL, -- as in the file: some slab point sources east of 180 have lon < 0
+    lon REAL NOT NULL, -- as in the file: some slab DS sources east of 180 have lon < 0
     lat REAL NOT NULL,
     upper_seismogenic_depth REAL NOT NULL,
     lower_seismogenic_depth REAL NOT NULL,
@@ -93,20 +93,20 @@ CREATE TABLE point_source (
     UNIQUE (component_id, nshm_source_id)
 );
 
-CREATE TABLE nodal_plane (
-    point_source_id INTEGER NOT NULL REFERENCES point_source,
+CREATE TABLE ds_nodal_plane (
+    ds_source_id INTEGER NOT NULL REFERENCES ds_source,
     strike REAL NOT NULL,
     dip REAL NOT NULL,
     rake REAL NOT NULL,
     weight REAL NOT NULL,
-    PRIMARY KEY (point_source_id, strike, dip, rake)
+    PRIMARY KEY (ds_source_id, strike, dip, rake)
 ) WITHOUT ROWID;
 
-CREATE TABLE hypocentre_depth (
-    point_source_id INTEGER NOT NULL REFERENCES point_source,
+CREATE TABLE ds_hypocentre_depth (
+    ds_source_id INTEGER NOT NULL REFERENCES ds_source,
     depth REAL NOT NULL,
     weight REAL NOT NULL,
-    PRIMARY KEY (point_source_id, depth)
+    PRIMARY KEY (ds_source_id, depth)
 ) WITHOUT ROWID;
 
 -- 4. Rates
@@ -119,12 +119,12 @@ CREATE TABLE fault_rupture_rate (
 ) WITHOUT ROWID;
 
 -- magnitude is the bin centre. Gutenberg-Richter MFDs are converted to bins of width metadata.mfd_bin_width.
-CREATE TABLE mfd_bin (
-    point_source_rate_set_id INTEGER NOT NULL,
-    point_source_id INTEGER NOT NULL REFERENCES point_source,
+CREATE TABLE ds_mfd_bin (
+    ds_rate_set_id INTEGER NOT NULL,
+    ds_source_id INTEGER NOT NULL REFERENCES ds_source,
     magnitude REAL NOT NULL,
     rate REAL NOT NULL CHECK (rate > 0),
-    PRIMARY KEY (point_source_rate_set_id, point_source_id, magnitude)
+    PRIMARY KEY (ds_rate_set_id, ds_source_id, magnitude)
 ) WITHOUT ROWID;
 
 -- 5. Views
@@ -146,4 +146,4 @@ WHERE hikurangi.coupled_branch_id IS NOT NULL
 CREATE INDEX fault_section_fault_index ON fault_section (fault_id);
 CREATE INDEX fault_rupture_section_fault_section_index ON fault_rupture_section (fault_section_id);
 CREATE INDEX fault_rupture_rate_fault_rupture_index ON fault_rupture_rate (fault_rupture_id);
-CREATE INDEX point_source_location_index ON point_source (lat, lon);
+CREATE INDEX ds_source_location_index ON ds_source (lat, lon);

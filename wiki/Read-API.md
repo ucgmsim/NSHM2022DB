@@ -14,12 +14,12 @@ with NSHMDB("nshmdb.db") as db:
 ## Conventions
 
 - **Read-only:** `NSHMDB` opens the file read-only. It does not create a missing file.
-- **Identity:** the API identifies objects by the database IDs: `fault_rupture_id`, `fault_section_id`, `point_source_id` and `branch_id`. The IDs derive from the GNS numbers, so they are stable for a given `nshm_version` and `schema_version` (see [Schema](Schema.md), section 1.1). For example, the crustal rupture with `Rupture Index` 71072 has `fault_rupture_id` 1071072. The `nshm_*` columns hold the GNS ids for reference only. Use them only to compare with GNS or OpenQuake output.
+- **Identity:** the API identifies objects by the database IDs: `fault_rupture_id`, `fault_section_id`, `ds_source_id` and `branch_id`. The IDs derive from the GNS numbers, so they are stable for a given `nshm_version` and `schema_version` (see [Schema](Schema.md), section 1.1). For example, the crustal rupture with `Rupture Index` 71072 has `fault_rupture_id` 1071072. The `nshm_*` columns hold the GNS ids for reference only. Use them only to compare with GNS or OpenQuake output.
 - **Schema version:** `NSHMDB` checks `metadata.schema_version` when it opens a file. It raises `ValueError` if the key is missing or differs from `nshmdb.constants.SCHEMA_VERSION`. The message names both versions.
 - **Return types:** a method that returns one object returns a dataclass. A method that returns many objects returns a pandas DataFrame.
 - **Rates:** a rate method returns the weighted mean rates over the branches of the component by default. Give `branch_id` to get the rates of one branch. A rupture or a magnitude bin with a zero rate is not returned.
 - **Components:** a `component` argument is a component name: `"crustal"`, `"hikurangi"`, `"puysegur"` or `"slab"`. The `Component` StrEnum has the same values, and you can use it in place of a string.
-- **Component and branch:** `ruptures`, `mfds` and `point_source_ruptures` take `component` and `branch_id`, both optional. A branch belongs to one component, so with `branch_id` you do not give `component`. Without `branch_id`, `component` is required, and the result is the weighted mean over its branches. If you give both, they must agree. The methods raise `ValueError` if neither is given or if they disagree.
+- **Component and branch:** `ruptures`, `mfds` and `ds_ruptures` take `component` and `branch_id`, both optional. A branch belongs to one component, so with `branch_id` you do not give `component`. Without `branch_id`, `component` is required, and the result is the weighted mean over its branches. If you give both, they must agree. The methods raise `ValueError` if neither is given or if they disagree.
 - **Errors:** a lookup of one object raises `KeyError` if the object does not exist. A `branch_id` that is not a branch also raises `KeyError`.
 
 ## Methods of `NSHMDB`
@@ -28,7 +28,7 @@ with NSHMDB("nshmdb.db") as db:
 
 - `nshmdb.read.logic_tree`: the branches and the paths.
 - `nshmdb.read.fault_sources`: the fault sections and the fault ruptures, with their rates.
-- `nshmdb.read.point_sources`: the point sources, with their MFDs.
+- `nshmdb.read.ds_sources`: the DS sources, with their MFDs.
 
 | Method | Returns |
 |---|---|
@@ -37,27 +37,27 @@ with NSHMDB("nshmdb.db") as db:
 | `rupture(fault_rupture_id)` | `Rupture`. |
 | `ruptures(component=None, branch_id=None, min_magnitude=None, max_magnitude=None, fault_name=None)` | DataFrame. One row per fault rupture: `fault_rupture_id`, `nshm_rupture_index`, `magnitude`, `rake`, `area`, `length` and `rate`. `fault_name` keeps the ruptures that include that fault. |
 | `fault_sections(component)` | DataFrame. One row per fault section, with the fields of `FaultSection`. |
-| `point_source(point_source_id)` | `PointSource`. |
-| `point_sources(component)` | DataFrame. One row per point source: `point_source_id`, `nshm_source_id`, `lon`, `lat`, the seismogenic depth range and `dispersion` (`NULL` means Poisson). It has no nodal planes and no hypocentre depths. |
-| `mfds(component=None, branch_id=None, point_source_id=None)` | DataFrame. One row per magnitude bin: `point_source_id`, `magnitude` (bin centre) and `rate`. `point_source_id` keeps one point source. Use `point_sources()` to map `point_source_id` to `nshm_source_id`. |
-| `point_source_ruptures(component=None, branch_id=None, point_source_id=None)` | DataFrame. One row per point source rupture: `point_source_rupture_id`, `point_source_id`, `magnitude`, `strike`, `dip`, `rake`, `hypocentre_depth` and `rate`. Sorted by `point_source_rupture_id`. The arguments have the same meaning as in `mfds`. |
+| `ds_source(ds_source_id)` | `DSSource`. |
+| `ds_sources(component)` | DataFrame. One row per DS source: `ds_source_id`, `nshm_source_id`, `lon`, `lat`, the seismogenic depth range and `dispersion` (`NULL` means Poisson). It has no nodal planes and no hypocentre depths. |
+| `mfds(component=None, branch_id=None, ds_source_id=None)` | DataFrame. One row per magnitude bin: `ds_source_id`, `magnitude` (bin centre) and `rate`. `ds_source_id` keeps one DS source. Use `ds_sources()` to map `ds_source_id` to `nshm_source_id`. |
+| `ds_ruptures(component=None, branch_id=None, ds_source_id=None)` | DataFrame. One row per DS rupture: `ds_rupture_id`, `ds_source_id`, `magnitude`, `strike`, `dip`, `rake`, `hypocentre_depth` and `rate`. Sorted by `ds_rupture_id`. The arguments have the same meaning as in `mfds`. |
 
-## Point source ruptures
+## DS ruptures
 
-A point source rupture is one combination of an MFD bin magnitude, a nodal plane and a hypocentre depth of a point source. `point_source_ruptures` builds them from `mfds`, `nodal_plane` and `hypocentre_depth`. The rate is the MFD rate times the nodal plane weight times the hypocentre depth weight.
+A DS rupture is one combination of an MFD bin magnitude, a nodal plane and a hypocentre depth of a DS source. `ds_ruptures` builds them from `mfds`, `ds_nodal_plane` and `ds_hypocentre_depth`. The rate is the MFD rate times the nodal plane weight times the hypocentre depth weight.
 
 The database does not store these ruptures. The method computes them and gives each one a stable ID:
 
 ```
-point_source_rupture_id = point_source_id * 100_000 + round(magnitude * 100) * 100 + plane_rank * 10 + depth_rank
+ds_rupture_id = ds_source_id * 100_000 + round(magnitude * 100) * 100 + plane_rank * 10 + depth_rank
 ```
 
-- `plane_rank` is the 1-based rank of the nodal plane in its point source, sorted by (`strike`, `dip`, `rake`).
-- `depth_rank` is the 1-based rank of the hypocentre depth in its point source, sorted by depth.
+- `plane_rank` is the 1-based rank of the nodal plane in its DS source, sorted by (`strike`, `dip`, `rake`).
+- `depth_rank` is the 1-based rank of the hypocentre depth in its DS source, sorted by depth.
 
-For example, point source 1000001 at magnitude 5.05, with plane rank 1 and depth rank 2, has `point_source_rupture_id` 100000150512. The ID is stable for a given `nshm_version` and `schema_version`.
+For example, DS source 1000001 at magnitude 5.05, with plane rank 1 and depth rank 2, has `ds_rupture_id` 100000150512. The ID is stable for a given `nshm_version` and `schema_version`.
 
-The method raises `ValueError` if a point source has 10 or more nodal planes or hypocentre depths, or if a magnitude is not a whole number of hundredths.
+The method raises `ValueError` if a DS source has 10 or more nodal planes or hypocentre depths, or if a magnitude is not a whole number of hundredths.
 
 ## Dataclasses
 
@@ -65,7 +65,7 @@ The method raises `ValueError` if a point source has 10 or more nodal planes or 
 |---|---|---|
 | `FaultSection` | `fault_section_id`, `nshm_fault_id`, `fault_name`, `name`, `trace` ((n, 2) array of lon, lat), `dip`, `dip_direction`, `rake`, `upper_depth`, `lower_depth` | `planes`: one `source_modelling` `Plane` per trace segment. |
 | `Rupture` | `component`, `fault_rupture_id`, `nshm_rupture_index`, `magnitude`, `rake`, `area`, `length`, `sections` (fault sections in rupture order) | `faults`: a dict of name to `source_modelling` `Fault`. `fault_parts`: the fault sections of each fault, with the same keys. |
-| `PointSource` | `component`, `point_source_id`, `nshm_source_id`, `lon`, `lat`, the seismogenic depth range, `nodal_planes` and `hypocentre_depths` (DataFrames), `dispersion` (`None` means Poisson) | none |
+| `DSSource` | `component`, `ds_source_id`, `nshm_source_id`, `lon`, `lat`, the seismogenic depth range, `nodal_planes` and `hypocentre_depths` (DataFrames), `dispersion` (`None` means Poisson) | none |
 
 ## Fault geometry
 

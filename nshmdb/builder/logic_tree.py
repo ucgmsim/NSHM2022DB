@@ -6,7 +6,7 @@ import sqlite3
 from typing import Any
 
 from .. import constants
-from . import fault_sources, ids, point_sources
+from . import ds_sources, fault_sources, ids
 
 COMPONENTS = {
     "CRU": (constants.Component.crustal, "Active Shallow Crust"),
@@ -111,8 +111,8 @@ def insert_component(
     first_tag: dict[str, str] = {}
     for branch in sorted(branches, key=lambda b: b["tag"]):
         first_tag.setdefault(branch["distributed"]["nrml_id"], branch["tag"])
-    rate_set_ids = {
-        toshi_id: ids.rank_id(component_id, rank, "Point source rate set")
+    ds_rate_set_ids = {
+        toshi_id: ids.rank_id(component_id, rank, "DS rate set")
         for rank, toshi_id in enumerate(first_tag, 1)
     }
 
@@ -125,12 +125,12 @@ def insert_component(
             (download(b["inversion"]["inversion_id"]) for b in fault_branches),
             rake=RAKES.get(name),
         )
-    point_sources.insert_point_sources(
+    ds_sources.insert_ds_sources(
         db,
         component_id,
         (
-            (toshi_id, rate_set_id, download(toshi_id))
-            for toshi_id, rate_set_id in rate_set_ids.items()
+            (toshi_id, ds_rate_set_id, download(toshi_id))
+            for toshi_id, ds_rate_set_id in ds_rate_set_ids.items()
         ),
     )
 
@@ -138,7 +138,7 @@ def insert_component(
         "branch_id",
         "component_id",
         "weight",
-        "point_source_rate_set_id",
+        "ds_rate_set_id",
         "nshm_tag",
     ]
     parameter_columns = [
@@ -154,7 +154,7 @@ def insert_component(
                 b["branch_id"],
                 component_id,
                 b["weight"],
-                rate_set_ids[b["distributed"]["nrml_id"]],
+                ds_rate_set_ids[b["distributed"]["nrml_id"]],
                 b["tag"],
                 *(b["parameters"].get(column) for column in parameter_columns),
             )

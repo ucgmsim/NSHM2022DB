@@ -1,6 +1,6 @@
 # NSHM Database
 
-NSHMDB is a SQLite database of the source model of the New Zealand National Seismic Hazard Model 2022 (NSHM, GNS Science). It holds the full source logic tree: every branch with its weight, the fault sources and the point sources, with the rates of each branch. Use it to simulate ruptures and to compute hazard.
+NSHMDB is a SQLite database of the source model of the New Zealand National Seismic Hazard Model 2022 (NSHM, GNS Science). It holds the full source logic tree: every branch with its weight, the fault sources and the distributed seismicity (DS) sources, with the rates of each branch. DS is an NSHM term for the earthquakes that do not come from mapped faults. NSHM models each DS source as a point source. Use it to simulate ruptures and to compute hazard.
 
 This package builds the database and reads it from Python.
 
@@ -48,8 +48,8 @@ with NSHMDB("nshmdb.db") as db:
     faults = rupture.faults  # dict of fault name to source_modelling Fault
     large = db.ruptures("crustal", min_magnitude=7.5)  # weighted mean rates
     one = db.ruptures(branch_id=int(branches["branch_id"].iloc[0]))  # rates of one branch
-    mfds = db.mfds("hikurangi", point_source_id=2000001)  # MFD of one point source
-    point_ruptures = db.point_source_ruptures("hikurangi", point_source_id=2000001)  # magnitude, plane and depth combinations
+    mfds = db.mfds("hikurangi", ds_source_id=2000001)  # MFD of one DS source
+    point_ruptures = db.ds_ruptures("hikurangi", ds_source_id=2000001)  # magnitude, plane and depth combinations
 ```
 
 `NSHMDB` checks the `schema_version` in the metadata when it opens a file. It raises `ValueError` if the version differs from the version of the package.
@@ -59,10 +59,10 @@ with NSHMDB("nshmdb.db") as db:
 The database ids derive from the GNS numbers, so they are the same in every build of the same `nshm_version` and `schema_version`:
 
 - `component_id`: `crustal` 1, `hikurangi` 2, `puysegur` 3, `slab` 4.
-- `fault_id`, `fault_section_id`, `fault_rupture_id`, `point_source_id`: `component_id * 1000000 + n`. Here `n` is the GNS `ParentID`, `FaultID`, `Rupture Index` or the number in the point source id.
-- `branch_id`, `point_source_rate_set_id`: `component_id * 100 + rank`.
+- `fault_id`, `fault_section_id`, `fault_rupture_id`, `ds_source_id`: `component_id * 1000000 + n`. Here `n` is the GNS `ParentID`, `FaultID`, `Rupture Index` or the number in the DS source id.
+- `branch_id`, `ds_rate_set_id`: `component_id * 100 + rank`.
 
-For example, the crustal rupture with `Rupture Index` 71072 has `fault_rupture_id` 1071072. The point source `hik000001` has `point_source_id` 2000001. [Schema](https://github.com/ucgmsim/NSHM2022DB/wiki/Schema) defines the ranks.
+For example, the crustal rupture with `Rupture Index` 71072 has `fault_rupture_id` 1071072. The DS source `hik000001` has `ds_source_id` 2000001. [Schema](https://github.com/ucgmsim/NSHM2022DB/wiki/Schema) defines the ranks.
 
 The `nshm_*` columns hold the GNS ids for reference only. The database and the read API use the internal ids. Use the `nshm_*` columns only to compare with GNS or OpenQuake output.
 

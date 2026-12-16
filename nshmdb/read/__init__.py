@@ -2,7 +2,7 @@
 
 The terms are defined in ``wiki/Terminology.md`` and the tables in
 ``wiki/Schema.md``. Objects are identified by their database IDs
-(``fault_rupture_id``, ``point_source_id``, ``branch_id``). The IDs derive from
+(``fault_rupture_id``, ``ds_source_id``, ``branch_id``). The IDs derive from
 the NSHM numbers, so they are stable for a given NSHM version and schema
 version. The ``nshm_*`` columns hold the GNS IDs for reference only. Opening a
 file with a different ``schema_version`` raises ``ValueError``.
@@ -18,12 +18,12 @@ the branches of the component, or the rates of one branch.
 """
 
 from ..constants import Component
+from .ds_sources import DSSource, DSSourceReader
 from .fault_sources import FaultSection, FaultSourceReader, Rupture
 from .logic_tree import LogicTreeReader
-from .point_sources import PointSource, PointSourceReader
 
-__all__ = ["NSHMDB", "Component", "FaultSection", "PointSource", "Rupture"]
+__all__ = ["NSHMDB", "Component", "FaultSection", "DSSource", "Rupture"]
 
 
-class NSHMDB(LogicTreeReader, FaultSourceReader, PointSourceReader):
+class NSHMDB(LogicTreeReader, FaultSourceReader, DSSourceReader):
     """A read-only connection to an NSHM database, with all readers."""
