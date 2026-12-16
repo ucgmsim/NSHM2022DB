@@ -275,6 +275,8 @@ class FaultSourceReader(connection.Connection):
 
         A rupture with a zero rate is not returned.
 
+        Exactly one of `branch_id` and `component` must be given.
+
         Parameters
         ----------
         branch_id : int, optional
@@ -288,8 +290,6 @@ class FaultSourceReader(connection.Connection):
             Return the ruptures in this magnitude range only (inclusive).
         fault_name : str, optional
             Return the ruptures that include this fault only.
-
-        Exactly one of `branch_id` and `component` must be given.
 
         Returns
         -------

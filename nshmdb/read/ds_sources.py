@@ -18,6 +18,8 @@ class DSSourceReader(connection.Connection):
 
         A magnitude bin with a zero rate is not returned.
 
+        Exactly one of `branch_id` and `component` must be given.
+
         Parameters
         ----------
         branch_id : int, optional
@@ -27,8 +29,6 @@ class DSSourceReader(connection.Connection):
             Return the weighted mean MFDs over all branches of this component.
             The weighted mean rates give the mean hazard of the component,
             because hazard is linear in the rates.
-
-        Exactly one of `branch_id` and `component` must be given.
 
         Returns
         -------
@@ -92,6 +92,8 @@ class DSSourceReader(connection.Connection):
         100000150512. The ID is stable for a given ``nshm_version`` and
         ``schema_version``.
 
+        Exactly one of `branch_id` and `component` must be given.
+
         Parameters
         ----------
         branch_id : int, optional
@@ -101,8 +103,6 @@ class DSSourceReader(connection.Connection):
             Use the weighted mean MFD rates over all branches of this
             component. The weighted mean rates give the mean hazard of the
             component, because hazard is linear in the rates.
-
-        Exactly one of `branch_id` and `component` must be given.
 
         Returns
         -------
