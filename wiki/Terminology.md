@@ -2,12 +2,14 @@
 
 This page defines the terms that the database, the code and the docs use. Each concept has one term. The code name is the name in tables, columns and Python. The last column gives the NSHM or OpenQuake name, so that you can map the NSHM reports and files to this database.
 
+DS means distributed seismicity. It is an NSHM term for the earthquakes that do not come from mapped faults. NSHM models each DS source as a point source. The DS tables and columns have the prefix `ds_`, like the `fault_` tables.
+
 ## Naming rules
 
 - Use the domain term (PSHA, OpenQuake) where one exists and is clear. Do not use NSHM project jargon or file-format names as concept names.
-- Use full words in code names. Do not use abbreviations such as `ds`, `dm`, `tom` or `srm`.
+- Use full words in code names. The one exception is the prefix `ds_` (distributed seismicity). Do not use other abbreviations such as `dm`, `tom` or `srm`.
 - Use one term for one concept in prose, code and tables. The code name is the prose term in `snake_case`.
-- Keep NSHM names only as provenance (for example `nshm_id`), never as the main name of a concept.
+- Keep NSHM names only as provenance (for example `nshm_tag`), never as the main name of a concept.
 
 ## 1. Model and logic tree
 
@@ -26,14 +28,14 @@ This page defines the terms that the database, the code and the docs use. Each c
 
 | Term | Code name | Definition | NSHM tag |
 |---|---|---|---|
-| Deformation model | `deformation_model` | The fault slip rates that the fault inversion fits. It is identified by the name in the solution file, because the NSHM tag can give one name to different deformation models. | `dm` (tag), `NZSHM22_DeformationModel` (solution file) |
+| Deformation model | `deformation_model` | The name of the fault slip rate model that the fault inversion fits, for example `geodetic`. The database stores the name only. | `dm` |
 | Time dependent | `time_dependent` | True if the fault rupture rates are conditional on the time since the last earthquake on each fault. False if they are long-term rates. | `td` |
 | b-value | `b_value` | The Gutenberg-Richter b-value of the component. | `b` in `bN` |
 | Mw 5 rate | `m5_rate` | The annual rate of Mw ≥ 5 earthquakes in the component region. | `N` in `bN` |
 | Scaling constant | `scaling_constant` | The constant C in the magnitude-area relation Mw = log10(A) + C, with A in km². | `C` |
 | Rate scaling | `rate_scaling` | A factor on the total rate of the component. It models the uncertainty of `m5_rate`. | `s` |
 | Slab rate model | `slab_rate_model` | How the slab rates are spread in space. | `r` |
-| Slab depth surfaces | `slab_depth_surfaces` | The number of depth surfaces that the slab point sources are on. | `d` |
+| Slab depth surfaces | `slab_depth_surfaces` | The number of depth surfaces that the slab DS sources are on. | `d` |
 
 ## 3. Source types
 
@@ -41,9 +43,9 @@ A branch has earthquakes of two source types. Their rates add.
 
 | Term | Code name | Definition | NSHM / OpenQuake name |
 |---|---|---|---|
-| Source type | `source_type` | `fault` or `point`. | |
+| Source type | `source_type` | `fault` or `ds`. | |
 | Fault source | `fault` | Earthquakes on mapped faults, as ruptures of fault sections. `slab` has no fault sources. | Inversion fault model (IFM) |
-| Point source | `point_source` | Earthquakes at one location, with a depth range and a distribution of rupture orientations. OpenQuake builds finite ruptures from it. The point sources of a branch together are its distributed seismicity. | Distributed seismicity model (DSM), DS source, `pointSource` |
+| DS source | `ds_source` | A source of distributed seismicity (DS). DS earthquakes occur everywhere, not only on mapped faults. NSHM models each DS source as a point source: earthquakes at one location, with a depth range and a distribution of rupture orientations. OpenQuake builds finite ruptures from it. The DS sources of a branch together are its distributed seismicity. | Distributed seismicity model (DSM), DS source, `pointSource` |
 
 ## 4. Fault sources
 
@@ -54,23 +56,21 @@ A branch has earthquakes of two source types. Their rates add.
 | Trace | `trace` | The line of the top edge of a fault section, as a list of (lon, lat) points. | `geometry` in `fault_sections.geojson` |
 | Dip direction | `dip_direction` | The azimuth to which the fault section dips, in degrees. | `DipDir` |
 | Upper depth, lower depth | `upper_depth`, `lower_depth` | The depths of the top and the bottom edge of a fault section, in km. | `UpDepth`, `LowDepth` |
-| Slip rate | `slip_rate` | The long-term slip rate of a fault section, in mm/yr, with its standard deviation. It comes from the deformation model. | `SlipRate`, `SlipRateStdDev` |
-| Rupture | `rupture` | One earthquake scenario on faults: an ordered list of fault sections that break together, with a magnitude, a rake, an area and a length. A rupture is stored only if its rate is above zero in at least one branch. | Rupture |
-| Rupture rate | `rupture_rate` | The annual rate of a rupture in one branch. | `Annual Rate` in `rates.csv` |
+| Fault rupture | `fault_rupture` | One earthquake scenario on faults (DS sources have no stored ruptures): an ordered list of fault sections that break together, with a magnitude, a rake, an area and a length. A rupture is stored only if its rate is above zero in at least one branch. | Rupture |
+| Fault rupture rate | `fault_rupture_rate` | The annual rate of a rupture in one branch. | `Annual Rate` in `rates.csv` |
 | Rupture set | | All ruptures that the fault inversion of a component considers. Provenance only: the database stores only the ruptures with a rate. | Rupture set |
 
-## 5. Point sources
+## 5. DS sources
 
 | Term | Code name | Definition | NSHM / OpenQuake name |
 |---|---|---|---|
-| Location | `lon`, `lat` | The position of a point source. | `gml:pos` |
-| Seismogenic depth range | `upper_seismogenic_depth`, `lower_seismogenic_depth` | The depths between which the ruptures of a point source can be, in km. | `upperSeismoDepth`, `lowerSeismoDepth` |
-| Nodal plane | `nodal_plane` | One possible rupture orientation (strike, dip, rake) of a point source, with a weight. | `nodalPlane` |
-| Hypocentre depth | `hypocentre_depth` | One possible hypocentre depth of a point source, with a weight. | `hypoDepth` |
-| Magnitude scaling relation | `magnitude_scaling_relation` | The relation that gives the rupture area of a point source rupture from its magnitude. | `magScaleRel` |
-| Rupture aspect ratio | `rupture_aspect_ratio` | The length to width ratio of a point source rupture. | `ruptAspectRatio` |
-| Occurrence model | `occurrence_model` | The probability model of the number of earthquakes in a time span. `poisson` or `negative_binomial`. | Temporal occurrence model (TOM) |
-| Dispersion, mean rate | `dispersion`, `mean_rate` | The two parameters of the negative binomial occurrence model. Dispersion 0 gives the Poisson model. | `alpha`, `mu` |
+| Location | `lon`, `lat` | The position of a DS source. | `gml:pos` |
+| Seismogenic depth range | `upper_seismogenic_depth`, `lower_seismogenic_depth` | The depths between which the ruptures of a DS source can be, in km. | `upperSeismoDepth`, `lowerSeismoDepth` |
+| Nodal plane | `ds_nodal_plane` | One possible rupture orientation (strike, dip, rake) of a DS source, with a weight. | `nodalPlane` |
+| Hypocentre depth | `ds_hypocentre_depth` | One possible hypocentre depth of a DS source, with a weight. | `hypoDepth` |
+| DS rupture | `ds_rupture_id` | One combination of an MFD bin magnitude, a nodal plane and a hypocentre depth of a DS source. Its rate is the MFD rate times the two weights. It has no table: the read API computes it. | Rupture (OpenQuake) |
+| Occurrence model | `dispersion` | The probability model of the number of earthquakes in a time span. A DS source is Poisson (`dispersion` is `NULL`) or negative binomial. | Temporal occurrence model (TOM) |
+| Dispersion | `ds_source.dispersion` | The parameter of the negative binomial occurrence model of a DS source. It is > 0. The mean rate of the model is the sum of the MFD rates of the DS source. It is not stored. | `alpha`, `mu` |
 
 ## 6. Rates and magnitudes
 
@@ -78,26 +78,27 @@ A branch has earthquakes of two source types. Their rates add.
 |---|---|---|---|
 | Rate | `rate` | The annual rate of occurrence of earthquakes, in 1/yr. | Annual rate |
 | Magnitude | `magnitude` | Moment magnitude Mw. | Mw, `Magnitude` |
-| Magnitude-frequency distribution (MFD) | `mfd` | The rate of a point source as a function of magnitude. Always stored as magnitude bins. | `incrementalMFD`, `truncGutenbergRichterMFD` |
-| Magnitude bin | `mfd_bin` | One bin of an MFD: the bin centre magnitude and the rate of all earthquakes in the bin. | Bin |
+| Magnitude-frequency distribution (MFD) | `mfd` | The rate of a DS source as a function of magnitude. Always stored as magnitude bins. | `incrementalMFD`, `truncGutenbergRichterMFD` |
+| Magnitude bin | `ds_mfd_bin` | One bin of an MFD: the bin centre magnitude and the rate of all earthquakes in the bin. | Bin |
 | Bin width | `mfd_bin_width` | The magnitude width of the bins. Gutenberg-Richter MFDs are converted to bins of this width. | `binWidth`, `width_of_mfd_bin` |
-| Rate set | `rate_set` | The rates of one source type for one or more branches of a component. A fault rate set holds the rupture rates and the slip rates. A point source rate set holds the MFDs and the occurrence models. Several branches can use the same rate set, so rates are stored once per rate set, not once per branch. | Inversion solution, DS NRML file, source file |
+| DS rate set | `ds_rate_set_id` | The MFDs of the DS sources of a component, from one NRML file. It has no table: `ds_rate_set_id` in `branch` and `ds_mfd_bin` identifies it. Several branches can use the same DS rate set, so the MFDs are stored once per set, not once per branch. The rupture rates belong to the branch and are not part of a rate set. | Inversion solution, DS NRML file, source file |
 
 ## 7. Identifiers
 
 | Term | Code name | Definition |
 |---|---|---|
-| Database ID | `<table>_id` | The integer key of a row. It is assigned at build time and changes on rebuild. Do not use it outside the database. |
-| NSHM ID | `nshm_id` | The ID of an object in the NSHM files: `FaultID`, `ParentID`, `Rupture Index` or the point source `id`. It is unique in a component. |
-| Toshi ID | `toshi_id` | The ID of a file in the NSHM data store (Toshi), from the Weka API. |
+| Database ID | `<table>_id` | The integer key of a row. The build derives it from the NSHM numbers, so it is stable for a given `nshm_version` and `schema_version`. Use it to refer to an object. See [Schema](Schema.md), section 1.1. |
+| NSHM ID | `nshm_parent_id`, `nshm_fault_id`, `nshm_rupture_index`, `nshm_source_id` | The ID of an object in the GNS files: `ParentID`, `FaultID`, `Rupture Index` or the DS source `id`. It is unique in a component. It is for reference only: use it to compare with GNS or OpenQuake output. |
+| Schema version | `schema_version` | The integer in the metadata that names the version of the tables, the columns and the id scheme. |
+| Toshi ID | - | The ID of a file in the NSHM data store (Toshi), from the Weka API. The build uses it to download files. The database does not store it. |
 
 ## 8. Terms not used
 
 | Term | Use instead | Reason |
 |---|---|---|
-| SRM, IFM, DSM, DS | Source model, fault source, point source | Project abbreviations that are not clear outside NSHM. |
+| SRM, IFM, DSM | Source model, fault source, DS source | Project abbreviations that are not clear outside NSHM. |
 | Branch set, fault system | Component | A branch set is a logic tree structure, not a part of the model. "Fault system" is wrong for `slab`. |
-| Source file, inversion solution, DS file | Rate set | File names and file roles are provenance, not concepts. |
+| Source file, inversion solution, DS file | DS rate set, rupture rate | File names and file roles are provenance, not concepts. |
 | Parent fault, subsection | Fault, fault section | One term per level. |
 | TOM, alpha, mu | Occurrence model, dispersion, mean rate | Full words. |
 | Realisation | Logic tree path | In this group, "realisation" is a simulation realisation. |

@@ -2,9 +2,9 @@
 
 This document gives background on the source model of the New Zealand National Seismic Hazard Model 2022 (NSHM, version 1.0.4). It explains where the data comes from and how the files map to the database tables.
 
-The terms are in [Terminology](Terminology.md). The structure of the model is in [Structure](Structure.md). The tables are in [Schema](Schema.md) and in [`nshmdb/schema/schema.sql`](https://github.com/ucgmsim/NSHM2022DB/blob/main/nshmdb/schema/schema.sql). The build code is in [`nshmdb/builder/`](https://github.com/ucgmsim/NSHM2022DB/tree/main/nshmdb/builder), with one module for each stage: `weka` (download), `logic_tree`, `fault_sources`, `point_sources` and `database` (the schema, the metadata and the checks).
+The terms are in [Terminology](Terminology.md). The structure of the model is in [Structure](Structure.md). The tables are in [Schema](Schema.md) and in [`nshmdb/schema/schema.sql`](https://github.com/ucgmsim/NSHM2022DB/blob/main/nshmdb/schema/schema.sql). The build code is in [`nshmdb/builder/`](https://github.com/ucgmsim/NSHM2022DB/tree/main/nshmdb/builder), with one module for each stage: `weka` (download), `logic_tree`, `fault_sources`, `ds_sources` and `database` (the schema, the metadata and the checks).
 
-The database stores the full source model: every branch, every fault source rupture with a non-zero rate in at least one branch and every point source, with the rates of each branch. It stores only the hazard sources, not the other inversion outputs. It does not store the ground motion characterisation model (GMCM).
+The database stores the full source model: every branch, every fault source rupture with a non-zero rate in at least one branch and every DS source, with the rates of each branch. It stores only the hazard sources, not the other inversion outputs. It does not store the ground motion characterisation model (GMCM).
 
 Statements marked *(inferred)* are our reading of the data or the reports. The sources do not state them directly. References are in [section 7](#7-references). G24 is Gerstenberger et al. (2024). SR47 and SR57 are the GNS Science reports.
 
@@ -15,13 +15,13 @@ Statements marked *(inferred)* are our reading of the data or the reports. The s
 The source model has two source types (G24 p. 186). The reports use the names "inversion fault model" (IFM) and "distributed seismicity model" (DSM).
 
 - **Fault sources** put earthquakes on known faults. They come from the UCERF3 "grand inversion" in OpenSHA. A rupture set lists all plausible ruptures. A rupture is a set of fault sections that break together. The inversion finds an annual rate for each rupture. It fits slip rates, a regional magnitude-frequency distribution (MFD) target, paleoseismic recurrence and smoothness constraints. Most ruptures get a rate of zero.
-- **Point sources** put earthquakes everywhere, on a 0.1° grid. They do not place earthquakes on the large faults.
+- **DS sources** (distributed seismicity) put earthquakes everywhere, on a 0.1° grid. NSHM models each DS source as a point source. They do not place earthquakes on the large faults.
 
 ### 1.2 Four components
 
 The source model has four components. Each component has its own logic tree.
 
-| Component | Tectonic setting | Fault sources | Point sources | Tectonic region type |
+| Component | Tectonic setting | Fault sources | DS sources | Tectonic region type |
 |---|---|---|---|---|
 | `crustal` | Upper plate, < 40 km | Yes | Yes | Active Shallow Crust |
 | `hikurangi` | Hikurangi-Kermadec subduction interface | Yes | Yes | Subduction Interface |
@@ -34,18 +34,18 @@ The inversions of the crustal, hikurangi and puysegur components are independent
 
 The two source types are not alternative branches. In each branch, both are used and their rates add (G24 p. 205-206).
 
-- Below the fault source minimum magnitude, only the point sources have rates. The minimum is Mw 6.9 for `crustal`, 7.5 for `hikurangi` and 7.0 for `puysegur` (G24 p. 199).
-- Above the minimum, both source types have rates. For `crustal`, the point source rates are tapered to avoid double counting. Inside 3D fault polygons (12 km buffer), the point source weight goes from 100 % at the polygon edge to 0 at the fault. Outside the polygons, the weight goes from 100 % at the minimum magnitude to 20 % at Mw 8.0 (SR47 p. 140).
+- Below the fault source minimum magnitude, only the DS sources have rates. The minimum is Mw 6.9 for `crustal`, 7.5 for `hikurangi` and 7.0 for `puysegur` (G24 p. 199).
+- Above the minimum, both source types have rates. For `crustal`, the DS source rates are tapered to avoid double counting. Inside 3D fault polygons (12 km buffer), the DS source weight goes from 100 % at the polygon edge to 0 at the fault. Outside the polygons, the weight goes from 100 % at the minimum magnitude to 20 % at Mw 8.0 (SR47 p. 140).
 - No polygons are used for the subduction interfaces (G24 p. 197).
 
-The point source MFDs in the database already contain these adjustments. To get the total rate of a branch, add the rupture rates and the point source MFDs of that branch.
+The DS source MFDs in the database already contain these adjustments. To get the total rate of a branch, add the rupture rates and the DS source MFDs of that branch.
 
-### 1.4 Point sources, per component
+### 1.4 DS sources, per component
 
 - **crustal:** a multiplicative hybrid model of spatial covariates, combined 80/20 with EEPAS. The spatial distribution uses Gruenthal declustering. A floor is applied in the low-strain-rate zone (G24 p. 193-196; SR47 p. 27-49). Mw 5.0 to 8.0. Four regional depth distributions with three layers in the top 40 km. Mechanisms come from neotectonic domains.
-- **Negative binomial occurrence:** in the lowest-rate zones, crustal point sources use a negative binomial occurrence model, not Poisson. The mean rate is `mean_rate`. The dispersion `dispersion` is > 0. A dispersion of 0 gives Poisson (Iturrieta et al. 2024, eq. 5). In the files, 11,262 of the 19,029 crustal point sources have it. All other point sources are Poisson.
+- **Negative binomial occurrence:** in the lowest-rate zones, crustal DS sources use a negative binomial occurrence model, not Poisson. The dispersion is `dispersion` (OpenQuake `alpha`) and is > 0. A dispersion of 0 gives Poisson (Iturrieta et al. 2024, eq. 5). The mean rate (`mu`) equals the sum of the MFD rates of the DS source, so the database does not store it. In the files, 11,262 of the 19,029 crustal DS sources have a dispersion. It is the same in every file. All other DS sources are Poisson.
 - **hikurangi:** Mw 5.0 to < 7.5, on the fault source interface geometry. The rates follow the "locked to trench" slip deficit. Rake is 90° (G24 p. 195).
-- **puysegur:** Mw < 7.0. The reports say that puysegur has no separate point source model and that the hybrid carries it (G24 p. 195). The Weka logic tree still has a puysegur point source file for each branch.
+- **puysegur:** Mw < 7.0. The reports say that puysegur has no separate DS source model and that the hybrid carries it (G24 p. 195). The Weka logic tree still has a puysegur DS source file for each branch.
 - **slab:** uniform rates per area zone on one mid-slab surface. The slab goes to about 250 km depth (hikurangi) and 150 km (puysegur). Mmax is 8.15. The MFD is a truncated Gutenberg-Richter (GR) MFD (G24 p. 197; SR47 p. 51-55).
 
 ## 2. The logic tree
@@ -83,18 +83,18 @@ In the full source model, the `rate_scaling` branches of `hikurangi` and `puyseg
 | mid | 1.0 | 1.0 |
 | high | 1.58 | 1.72 |
 
-The composite model has 36 × 9 = 324 logic tree paths. The Weka API, and so the database, keeps `hikurangi` and `puysegur` as separate components with separate branches. The build stores the coupling in `coupled_branch`. Each hikurangi branch links to the puysegur branch of the same rank.
+The composite model has 36 × 9 = 324 logic tree paths. The Weka API, and so the database, keeps `hikurangi` and `puysegur` as separate components with separate branches. Each hikurangi branch stores the coupling in `branch.coupled_branch_id`. It links to the puysegur branch of the same rank.
 
 The weight of a path uses the hikurangi weight only. The puysegur weight is not used. Section 3.2 of [Structure](Structure.md) gives the sources of this rule.
 
 ### 2.4 Rate sets
 
-The files of the NSHM map to rate sets:
+The files of the NSHM give the rates of a branch:
 
-- **Fault rate set** (`crustal`, `hikurangi`, `puysegur`): an OpenSHA fault system solution zip, called the inversion solution. Each branch has its own. No two branches share one.
-- **Point source rate set** (all four components): an OpenQuake NRML 0.4 source model with point sources. A point source rate set depends on `b_value`, `m5_rate` and `rate_scaling` only. Thus the four crustal branches that differ in `deformation_model` and `time_dependent` share one. There are 9 crustal, 9 hikurangi, 3 puysegur and 1 slab point source rate sets.
+- **Rupture rates** (`crustal`, `hikurangi`, `puysegur`): an OpenSHA fault system solution zip, called the inversion solution. It gives the rupture rates of one branch. Each branch has its own. No two branches share one.
+- **DS rate set** (all four components): an OpenQuake NRML 0.4 source model with DS sources. A DS rate set depends on `b_value`, `m5_rate` and `rate_scaling` only. Thus the four crustal branches that differ in `deformation_model` and `time_dependent` share one. There are 9 crustal, 9 hikurangi, 3 puysegur and 1 slab DS rate sets.
 
-The NRML file names carry a rate: in `..._b0.96_N3.17`, `N4.80` and `N6.77`, the N values are 4.8 × 0.66, 1.0 and 1.41. This N is the point source rate of Mw ≥ 5 times `rate_scaling`. For `crustal` the base values are 3.9, 4.8 and 6.4 (SR47 p. 23). They differ from the `m5_rate` in the tag, because the point source rate also counts earthquakes that the fault source rate excludes.
+The NRML file names carry a rate: in `..._b0.96_N3.17`, `N4.80` and `N6.77`, the N values are 4.8 × 0.66, 1.0 and 1.41. This N is the DS source rate of Mw ≥ 5 times `rate_scaling`. For `crustal` the base values are 3.9, 4.8 and 6.4 (SR47 p. 23). They differ from the `m5_rate` in the tag, because the DS source rate also counts earthquakes that the fault source rate excludes.
 
 ## 3. Where the data comes from
 
@@ -117,10 +117,10 @@ get_model(version: "NSHM_v1.0.4") {
 
 All IDs are base64-encoded Toshi IDs, e.g. `RmlsZToxMzA3MTk=` is `File:130719`. The build gets the file URL of a file with `node(id) { ... on FileInterface { file_url } }`. It downloads:
 
-- for a fault rate set, the `inversion_id` file (the OpenSHA solution zip),
-- for a point source rate set, the `nrml_id` file (a zip with one NRML XML file).
+- for the rupture rates of a branch, the `inversion_id` file (the OpenSHA solution zip),
+- for a DS rate set, the `nrml_id` file (a zip with one NRML XML file).
 
-Each component with fault sources has exactly one `rupture_set_id`. So all branches of the component share the rupture set. The build checks this.
+Each component with fault sources has exactly one `rupture_set_id`. So all branches of the component share the rupture set. The build checks this. The database does not store the Toshi IDs.
 
 ### 3.2 OpenSHA solution zip
 
@@ -137,20 +137,19 @@ For a time-dependent branch, `rates.csv` holds the time-dependent rates. These a
 
 The zips carry a `WARNING.md`: solvis modified them and may have filtered `rates.csv`, `properties.csv` and `indices.csv`.
 
-### 3.3 Point source NRML file
+### 3.3 DS source NRML file
 
-Each point source is an OpenQuake `pointSource` with:
+Each DS source is an OpenQuake `pointSource` with:
 
 - `id`, `name`, `tectonicRegion`, and for negative binomial sources `tom="NegativeBinomialTOM" alpha= mu=`
 - `pointGeometry`: `gml:pos` (lon lat), `upperSeismoDepth`, `lowerSeismoDepth`
-- `magScaleRel` and `ruptAspectRatio`
 - an MFD: `incrementalMFD minMag binWidth` with `occurRates` (crustal, hikurangi, puysegur), or `truncGutenbergRichterMFD aValue bValue minMag maxMag` (slab)
 - `nodalPlaneDist`: one or more `nodalPlane strike dip rake probability`
 - `hypoDepthDist`: one or more `hypoDepth depth probability`
 
-Each location has one point source per magnitude range, with consecutive ids (e.g. `cru000001` to `cru000003`). The lowest range uses `PointMSR` with aspect ratio 1.0. The upper ranges use `CScalingMSR` with aspect ratio 1.3.
+Each location has one DS source per magnitude range, with consecutive ids (e.g. `cru000001` to `cru000003`).
 
-| Component | Locations | Point sources | Magnitude ranges |
+| Component | Locations | DS sources | Magnitude ranges |
 |---|---|---|---|
 | `crustal` | 6,343 | 19,029 | 5.0-6.5, 6.6-7.5, 7.6-8.0 |
 | `hikurangi` | 2,122 | 4,244 | 5.0-6.0, 6.1-7.1 or 7.5 |
@@ -173,15 +172,14 @@ The build checks that the geometry is the same in all branches of a component. I
 |---|---|
 | `short_name` | `component.name`: `CRU` is `crustal`, `HIK` is `hikurangi`, `PUY` is `puysegur`, `SLAB` is `slab` |
 | the tectonic region type of the component (fixed in the build) | `component.tectonic_region_type` |
-| the single `rupture_set_id` of the component | `component.rupture_set_toshi_id` (NULL for `slab`) |
+| the single `rupture_set_id` of the component | not stored: the build checks that each component with fault sources has one |
 | `tag`, `weight` | `branch.nshm_tag`, `weight` |
-| `dm` in the tag | `deformation_model.name` |
-| `NZSHM22_DeformationModel` in `ruptures/logic_tree_branch.json` | `deformation_model.nshm_id` (one row per distinct value in a component), `branch.deformation_model_id` |
+| `dm` in the tag | `branch.deformation_model` |
 | `td`, `C`, `s`, `r`, `d` in the tag | `branch.time_dependent` (1 or 0), `scaling_constant`, `rate_scaling`, `slab_rate_model`, `slab_depth_surfaces` |
 | `bN[b, N]` in the tag | `branch.b_value`, `m5_rate` |
-| `inversion_id` | `fault_rate_set.toshi_id`, `branch.fault_rate_set_id` |
-| `nrml_id` | `point_source_rate_set.toshi_id` (one row per distinct file), `branch.point_source_rate_set_id` |
-| rank of `rate_scaling` in `hikurangi` and `puysegur` | `coupled_branch.primary_branch_id`, `secondary_branch_id` |
+| `inversion_id` | `fault_rupture_rate` of the branch (the file is the source of its rates) |
+| `nrml_id` | `branch.ds_rate_set_id`, `ds_mfd_bin.ds_rate_set_id` (one ID per distinct file, ranked as in [Schema](Schema.md), section 1.1) |
+| rank of `rate_scaling` in `hikurangi` and `puysegur` | `branch.coupled_branch_id` (hikurangi branches) |
 
 A token that is not in the table above stops the build.
 
@@ -189,53 +187,52 @@ A token that is not in the table above stops the build.
 
 | Property | Table.column |
 |---|---|
-| `ParentID`, `ParentName` | `fault.nshm_id`, `name` |
-| `FaultID` | `fault_section.nshm_id` |
+| `ParentID`, `ParentName` | `fault.nshm_parent_id`, `name` |
+| `FaultID` | `fault_section.nshm_fault_id` |
 | `FaultName` | `fault_section.name` |
 | geometry `coordinates` | `fault_section.trace` |
 | `DipDeg`, `DipDir`, `Rake` | `fault_section.dip`, `dip_direction`, `rake` |
 | `UpDepth`, `LowDepth` | `fault_section.upper_depth`, `lower_depth` |
-| `AseismicSlipFactor`, `CouplingCoeff` | `fault_section.aseismic_slip_factor`, `coupling_coefficient` |
-| `SlipRate`, `SlipRateStdDev` | `slip_rate.slip_rate`, `slip_rate_std` |
 
 - The file lists the sections in `FaultID` order. The build checks this.
 - `trace` is the JSON of the file coordinates, without conversion. The points are [lon, lat] for `crustal` and [lon, lat, depth] for `hikurangi` and `puysegur`.
 - `dip_direction` is NULL for `hikurangi`, because the file has none.
-- The slip rates are stored in mm/yr, as in the file. A row of `slip_rate` links a fault section to a deformation model. All fault rate sets with the same deformation model must have the same slip rates. The build checks this.
-- The geometry in the other properties must be the same in all fault rate sets of the component. The build checks this.
+- `rake` is 90 for `hikurangi`, in place of the file value 0. The interface is a thrust.
+- The geometry must be the same in all branches of the component. The build checks this. The check ignores `SlipRate` and `SlipRateStdDev`, because the slip rates differ between deformation models.
 
 ### 5.3 Rupture files
 
 | Source | Table.column |
 |---|---|
-| `properties.csv`: `Rupture Index`, `Magnitude`, `Average Rake (degrees)` | `rupture.nshm_id`, `magnitude`, `rake` |
-| `properties.csv`: `Area (m^2)`, `Length (m)` | `rupture.area` (km², divided by 10^6), `length` (km, divided by 10^3) |
-| `indices.csv`: the section indices in order | `rupture_section.fault_section_id`, `position` (from 0) |
-| `rates.csv`: `Annual Rate` > 0 | `rupture_rate.rate`, one row per fault rate set and rupture |
+| `properties.csv`: `Rupture Index`, `Magnitude`, `Average Rake (degrees)` | `fault_rupture.nshm_rupture_index`, `magnitude`, `rake` |
+| `properties.csv`: `Area (m^2)`, `Length (m)` | `fault_rupture.area` (km², divided by 10^6), `length` (km, divided by 10^3) |
+| `indices.csv`: the section indices in order | `fault_rupture_section.fault_section_id`, `position` (from 0) |
+| `rates.csv`: `Annual Rate` > 0 | `fault_rupture_rate.rate`, one row per branch and rupture |
 
+- `fault_rupture.rake` is 90 for `hikurangi`, in place of the file value 0.
 - The rows of `properties.csv` and `rates.csv` must be in `Rupture Index` order. The build checks this.
-- The build stores a rupture only if its rate is above zero in at least one fault rate set of the component.
-- A rate of zero gives no `rupture_rate` row.
-- `properties.csv` and `indices.csv` must be the same in all fault rate sets of the component. The build takes them from the first.
+- The build stores a rupture only if its rate is above zero in at least one branch of the component.
+- A rate of zero gives no `fault_rupture_rate` row.
+- `properties.csv` and `indices.csv` must be the same in all branches of the component. The build takes them from the first.
 
-### 5.4 Point source NRML
+### 5.4 DS source NRML
 
-The build takes the point source geometry, the nodal planes and the hypocentre depths from the first file of a component. It checks that all other files of the component have the same geometry.
+The build takes the DS source geometry, the nodal planes and the hypocentre depths from the first file of a component. It checks that all other files of the component have the same geometry.
 
 | Source | Table.column |
 |---|---|
-| `pointSource id` | `point_source.nshm_id` |
-| `gml:pos` | `point_source.lon`, `lat` |
-| `upperSeismoDepth`, `lowerSeismoDepth` | `point_source.upper_seismogenic_depth`, `lower_seismogenic_depth` |
-| `magScaleRel`, `ruptAspectRatio` | `point_source.magnitude_scaling_relation`, `rupture_aspect_ratio` |
-| `nodalPlane strike dip rake probability` | `nodal_plane.strike`, `dip`, `rake`, `weight` |
-| `hypoDepth depth probability` | `hypocentre_depth.depth`, `weight` |
-| `incrementalMFD`: bin i has centre `minMag + i × binWidth`, rate > 0 | `mfd_bin.magnitude`, `rate` |
-| `truncGutenbergRichterMFD`: see below | `mfd_bin.magnitude`, `rate` |
-| `tom="NegativeBinomialTOM"`, `alpha`, `mu` | `negative_binomial_occurrence.dispersion`, `mean_rate` |
+| `pointSource id` | `ds_source.nshm_source_id` |
+| `gml:pos` | `ds_source.lon`, `lat` |
+| `upperSeismoDepth`, `lowerSeismoDepth` | `ds_source.upper_seismogenic_depth`, `lower_seismogenic_depth` |
+| `nodalPlane strike dip rake probability` | `ds_nodal_plane.strike`, `dip`, `rake`, `weight` |
+| `hypoDepth depth probability` | `ds_hypocentre_depth.depth`, `weight` |
+| `incrementalMFD`: bin i has centre `minMag + i × binWidth`, rate > 0 | `ds_mfd_bin.magnitude`, `rate` |
+| `truncGutenbergRichterMFD`: see below | `ds_mfd_bin.magnitude`, `rate` |
+| `tom="NegativeBinomialTOM"`, `alpha` | `ds_source.dispersion` |
+| `mu` | not stored: it equals the sum of the MFD rates |
 
-- The MFD rates go to the point source rate set of the file. A bin with a zero rate gives no row.
-- A point source without `tom` is Poisson. It has no row in `negative_binomial_occurrence`. Any other `tom` stops the build.
+- The MFD rates go to the DS rate set of the file. A bin with a zero rate gives no row.
+- A DS source without `tom` is Poisson: its `dispersion` is `NULL`. Any other `tom` stops the build. The build stops if the dispersion of a DS source differs between files.
 - The build rounds bin centres to 6 decimals, to remove float noise from `minMag + i × binWidth`.
 
 **Truncated GR binning.** The NRML file has no bin width. OpenQuake takes it from `width_of_mfd_bin` in the job configuration. NSHM v1.0.4 uses 0.1 (`nzshm-model` 0.16.0, `resources/HAZARD_CONFIG_JSON/oq_config_nshm_v1.0.4.json`). The database stores this value in `metadata.mfd_bin_width`. The function `truncated_gr_bins` follows OpenQuake (`openquake/hazardlib/mfd/truncated_gr.py`):
@@ -248,9 +245,9 @@ The build takes the point source geometry, the nodal planes and the hypocentre d
 
 ## 6. Caveats
 
-1. **Hikurangi point source depths.** For every hikurangi and puysegur point source, the hypocentre depth is `upperSeismoDepth` + 5 km and `lowerSeismoDepth` is `upperSeismoDepth` + 90 km. 1,396 of the 2,122 hikurangi locations have hypocentre depth 0 km (`upperSeismoDepth` -5 km), some below the central North Island. There, the interface is 20 to 50 km deep. The reports say only that the point sources lie on the fault source interface geometry (G24 p. 195). This is not resolved. The database stores the values as in the file.
-2. **Antimeridian.** 298 slab point sources (Kermadec) have negative longitude. The database stores the longitudes as in the file. Take care in spatial queries and plots.
-3. **Point source ruptures.** OpenQuake centres the finite rupture of a point source on the hypocentre and clips it to the seismogenic depth range. `magnitude_scaling_relation` and `rupture_aspect_ratio` give the size. `PointMSR` gives a near-zero area.
+1. **Hikurangi DS source depths.** For every hikurangi and puysegur DS source, the hypocentre depth is `upperSeismoDepth` + 5 km and `lowerSeismoDepth` is `upperSeismoDepth` + 90 km. 1,396 of the 2,122 hikurangi locations have hypocentre depth 0 km (`upperSeismoDepth` -5 km), some below the central North Island. There, the interface is 20 to 50 km deep. The reports say only that the DS sources lie on the fault source interface geometry (G24 p. 195). This is not resolved. The database stores the values as in the file.
+2. **Antimeridian.** 298 slab DS sources (Kermadec) have negative longitude. The database stores the longitudes as in the file. Take care in spatial queries and plots.
+3. **DS ruptures.** The database gives no rupture size for a DS source. To make finite ruptures, choose a magnitude scaling relation and an aspect ratio, and clip the rupture to the seismogenic depth range.
 4. **Weka weights versus report figures.** Use the weights in the database. The figures in SR57 show marginal weights.
 5. **Declustering label.** The final logic tree says "Helm+GK" (G24 Fig. 1; SR57 Table 3.1). SR47 (p. 36) and the file names say Gruenthal. This does not affect the database.
 

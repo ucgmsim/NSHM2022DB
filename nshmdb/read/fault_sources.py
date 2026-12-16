@@ -12,12 +12,13 @@ from qcore import geo
 from source_modelling import crs
 from source_modelling.sources import Fault, Plane
 
+from .. import constants
 from . import connection
 
 # The NSHM is a New Zealand model, so its planes are always in NZTM.
 _NZTM = crs.validate_crs(2193)
 
-_SECTION_COLUMNS = """fault_section.nshm_id, fault.name AS fault_name, fault_section.name,
+_SECTION_COLUMNS = """fault_section.fault_section_id, fault_section.nshm_fault_id, fault.name AS fault_name, fault_section.name,
     fault_section.trace, fault_section.dip, fault_section.dip_direction, fault_section.rake,
     fault_section.upper_depth, fault_section.lower_depth"""
 
@@ -28,8 +29,11 @@ class FaultSection:
 
     Attributes
     ----------
-    nshm_id : int
-        The NSHM ID (``FaultID``).
+    fault_section_id : int
+        The database ID: ``component_id * 1000000`` plus ``nshm_fault_id``.
+    nshm_fault_id : int
+        The GNS ``FaultID``. GNS calls a fault section a "fault". For
+        reference only.
     fault_name : str
         The name of the fault that the fault section is part of.
     name : str
@@ -49,7 +53,8 @@ class FaultSection:
         The depth of the bottom edge, in km.
     """
 
-    nshm_id: int
+    fault_section_id: int
+    nshm_fault_id: int
     fault_name: str
     name: str
     trace: np.ndarray
@@ -78,7 +83,8 @@ class FaultSection:
         if dip_direction is None:
             dip_direction = (geo.ll_bearing(*trace[0], *trace[1]) + 90) % 360
         return cls(
-            row["nshm_id"],
+            row["fault_section_id"],
+            row["nshm_fault_id"],
             row["fault_name"],
             row["name"],
             trace,
@@ -120,8 +126,10 @@ class Rupture:
     ----------
     component : str
         The component.
-    nshm_id : int
-        The NSHM ID (``Rupture Index``).
+    fault_rupture_id : int
+        The database ID: ``component_id * 1000000`` plus ``nshm_rupture_index``.
+    nshm_rupture_index : int
+        The GNS ``Rupture Index``. For reference only.
     magnitude : float
         The moment magnitude.
     rake : float
@@ -135,7 +143,8 @@ class Rupture:
     """
 
     component: str
-    nshm_id: int
+    fault_rupture_id: int
+    nshm_rupture_index: int
     magnitude: float
     rake: float
     area: float
@@ -158,7 +167,7 @@ class Rupture:
         dict[str, list[FaultSection]]
             The fault sections of each part, by fault name.
         """
-        if self.component != "crustal":
+        if self.component != constants.Component.crustal:
             return {
                 f"{section.fault_name}: {section.name}": [section]
                 for section in self.sections
@@ -206,15 +215,13 @@ class Rupture:
 class FaultSourceReader(connection.Connection):
     """Read the fault sources."""
 
-    def rupture(self, component: str, nshm_id: int) -> Rupture:
+    def rupture(self, fault_rupture_id: int) -> Rupture:
         """Return one rupture with its fault sections.
 
         Parameters
         ----------
-        component : str
-            The component.
-        nshm_id : int
-            The NSHM ID of the rupture.
+        fault_rupture_id : int
+            The database ID of the rupture.
 
         Returns
         -------
@@ -227,27 +234,28 @@ class FaultSourceReader(connection.Connection):
             If the database has no such rupture.
         """
         row = self.connection.execute(
-            """SELECT rupture.rupture_id, rupture.magnitude, rupture.rake, rupture.area,
-                rupture.length
-            FROM rupture
+            """SELECT component.name AS component, fault_rupture.nshm_rupture_index, fault_rupture.magnitude,
+                fault_rupture.rake, fault_rupture.area, fault_rupture.length
+            FROM fault_rupture
             JOIN component USING (component_id)
-            WHERE component.name = ? AND rupture.nshm_id = ?""",
-            (component, nshm_id),
+            WHERE fault_rupture.fault_rupture_id = ?""",
+            (fault_rupture_id,),
         ).fetchone()
         if row is None:
-            raise KeyError(f"No {component} rupture with NSHM ID {nshm_id}.")
+            raise KeyError(f"No rupture with fault_rupture_id {fault_rupture_id}.")
         sections = self.connection.execute(
             f"""SELECT {_SECTION_COLUMNS}
-            FROM rupture_section
+            FROM fault_rupture_section
             JOIN fault_section USING (fault_section_id)
             JOIN fault USING (fault_id)
-            WHERE rupture_section.rupture_id = ?
-            ORDER BY rupture_section.position""",
-            (row["rupture_id"],),
+            WHERE fault_rupture_section.fault_rupture_id = ?
+            ORDER BY fault_rupture_section.position""",
+            (fault_rupture_id,),
         )
         return Rupture(
-            component,
-            nshm_id,
+            row["component"],
+            fault_rupture_id,
+            row["nshm_rupture_index"],
             row["magnitude"],
             row["rake"],
             row["area"],
@@ -257,23 +265,27 @@ class FaultSourceReader(connection.Connection):
 
     def ruptures(
         self,
-        component: str,
         branch_id: int | None = None,
+        component: str | None = None,
         min_magnitude: float | None = None,
         max_magnitude: float | None = None,
         fault_name: str | None = None,
     ) -> pd.DataFrame:
-        """Return the ruptures of a component with their rates.
+        """Return the ruptures of a branch or a component with their rates.
 
         A rupture with a zero rate is not returned.
 
+        Exactly one of `branch_id` and `component` must be given.
+
         Parameters
         ----------
-        component : str
-            The component.
         branch_id : int, optional
-            Return the rates of this branch. By default, return the weighted
-            mean rates over all branches of the component.
+            Return the rates of this branch. The component is the component of
+            the branch.
+        component : str, optional
+            Return the weighted mean rates over all branches of this component.
+            The weighted mean rates give the mean hazard of the component,
+            because hazard is linear in the rates.
         min_magnitude, max_magnitude : float, optional
             Return the ruptures in this magnitude range only (inclusive).
         fault_name : str, optional
@@ -282,27 +294,36 @@ class FaultSourceReader(connection.Connection):
         Returns
         -------
         pd.DataFrame
-            One row per rupture, with the columns ``nshm_id``, ``magnitude``,
-            ``rake``, ``area``, ``length`` and ``rate``.
+            One row per rupture, with the columns ``fault_rupture_id``,
+            ``nshm_rupture_index``, ``magnitude``, ``rake``, ``area``,
+            ``length`` and ``rate``.
+
+        Raises
+        ------
+        ValueError
+            If both or neither of `branch_id` and `component` are given.
+        KeyError
+            If `branch_id` is not a branch.
         """
+        component = self._component_name(branch_id, component)
         return self._frame(
-            """SELECT rupture.nshm_id, rupture.magnitude, rupture.rake, rupture.area,
-                rupture.length, SUM(IIF(:branch_id IS NULL, branch.weight, 1) * rupture_rate.rate) AS rate
-            FROM rupture
+            """SELECT fault_rupture.fault_rupture_id, fault_rupture.nshm_rupture_index, fault_rupture.magnitude, fault_rupture.rake, fault_rupture.area,
+                fault_rupture.length, SUM(IIF(:branch_id IS NULL, branch.weight, 1) * fault_rupture_rate.rate) AS rate
+            FROM fault_rupture
             JOIN component USING (component_id)
-            JOIN rupture_rate USING (rupture_id)
-            JOIN branch USING (fault_rate_set_id)
+            JOIN fault_rupture_rate USING (fault_rupture_id)
+            JOIN branch USING (branch_id)
             WHERE component.name = :component
               AND (:branch_id IS NULL OR branch.branch_id = :branch_id)
-              AND (:min_magnitude IS NULL OR rupture.magnitude >= :min_magnitude)
-              AND (:max_magnitude IS NULL OR rupture.magnitude <= :max_magnitude)
-              AND (:fault_name IS NULL OR rupture.rupture_id IN (
-                  SELECT rupture_section.rupture_id FROM rupture_section
+              AND (:min_magnitude IS NULL OR fault_rupture.magnitude >= :min_magnitude)
+              AND (:max_magnitude IS NULL OR fault_rupture.magnitude <= :max_magnitude)
+              AND (:fault_name IS NULL OR fault_rupture.fault_rupture_id IN (
+                  SELECT fault_rupture_section.fault_rupture_id FROM fault_rupture_section
                   JOIN fault_section USING (fault_section_id)
                   JOIN fault USING (fault_id)
                   WHERE fault.name = :fault_name))
-            GROUP BY rupture.rupture_id
-            ORDER BY rupture.nshm_id""",
+            GROUP BY fault_rupture.fault_rupture_id
+            ORDER BY fault_rupture.fault_rupture_id""",
             component=component,
             branch_id=branch_id,
             min_magnitude=min_magnitude,
@@ -329,7 +350,7 @@ class FaultSourceReader(connection.Connection):
             JOIN fault USING (fault_id)
             JOIN component USING (component_id)
             WHERE component.name = ?
-            ORDER BY fault_section.nshm_id""",
+            ORDER BY fault_section.fault_section_id""",
             (component,),
         )
         return pd.DataFrame(
