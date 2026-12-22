@@ -240,8 +240,9 @@ class DSSourceReader(connection.Connection):
             One row per DS rupture, sorted by
             ``ds_rupture_id``, with the columns
             ``ds_rupture_id``, ``ds_source_id``, ``lon``, ``lat`` (the location of the
-            DS source, in degrees), ``magnitude``, ``strike``, ``dip``, ``rake``,
-            ``hypocentre_depth`` and ``rate``.
+            DS source, in degrees), ``upper_seismogenic_depth``,
+            ``lower_seismogenic_depth`` (of the DS source, in km), ``magnitude``,
+            ``strike``, ``dip``, ``rake``, ``hypocentre_depth`` and ``rate``.
 
         Raises
         ------
@@ -270,7 +271,7 @@ class DSSourceReader(connection.Connection):
             component,
         )
         locations = self._frame(
-            """SELECT ds_source_id, lon, lat
+            """SELECT ds_source_id, lon, lat, upper_seismogenic_depth, lower_seismogenic_depth
             FROM ds_source JOIN component USING (component_id)
             WHERE component.name = :component""",
             component=component,
@@ -293,6 +294,8 @@ class DSSourceReader(connection.Connection):
                 "ds_source_id",
                 "lon",
                 "lat",
+                "upper_seismogenic_depth",
+                "lower_seismogenic_depth",
                 "magnitude",
                 "strike",
                 "dip",

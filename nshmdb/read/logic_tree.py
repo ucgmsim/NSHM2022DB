@@ -20,13 +20,15 @@ class LogicTreeReader(connection.Connection):
         -------
         pd.DataFrame
             One row per branch, with the columns ``branch_id``, ``component``,
-            ``weight``, ``deformation_model``, the other branch parameters and ``nshm_tag``.
+            ``weight``, ``ds_rate_set_id``, ``deformation_model``, the other branch
+            parameters and ``nshm_tag``.
             ``branch_id`` is ``component_id * 100 + rank``, where the rank is
             the position of ``nshm_tag`` among the tags of the component.
+            Branches with the same ``ds_rate_set_id`` have the same DS MFDs.
         """
         return self._frame(
             """SELECT branch.branch_id, component.name AS component, branch.weight,
-                branch.deformation_model, branch.time_dependent, branch.b_value, branch.m5_rate,
+                branch.ds_rate_set_id, branch.deformation_model, branch.time_dependent, branch.b_value, branch.m5_rate,
                 branch.scaling_constant, branch.rate_scaling,
                 branch.slab_rate_model, branch.slab_depth_surfaces, branch.nshm_tag
             FROM branch

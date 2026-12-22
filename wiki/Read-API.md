@@ -33,13 +33,13 @@ with NSHMDB("nshmdb.db") as db:
 
 | Method | Returns |
 |---|---|
-| `branches(component=None)` | DataFrame. One row per branch: `branch_id`, `component`, `weight`, the branch parameters and `nshm_tag`. |
+| `branches(component=None)` | DataFrame. One row per branch: `branch_id`, `component`, `weight`, `ds_rate_set_id`, the branch parameters and `nshm_tag`. Branches with the same `ds_rate_set_id` have the same DS MFDs. |
 | `paths()` | DataFrame. One row per logic tree path: the four branch IDs and the path weight. |
 | `rupture(fault_rupture_id)` | `Rupture`. |
 | `ruptures(branch_id=None, component=None, min_magnitude=None, max_magnitude=None, fault_name=None)` | DataFrame. One row per fault rupture: `fault_rupture_id`, `nshm_rupture_index`, `magnitude`, `rake`, `area`, `length` and `rate`. `fault_name` keeps the ruptures that include that fault. |
 | `fault_sections(component)` | DataFrame. One row per fault section, with the fields of `FaultSection`. |
 | `mfds(branch_id=None, component=None)` | DataFrame. One row per magnitude bin: `ds_source_id`, `magnitude` (bin centre) and `rate`. Give exactly one argument. `branch_id` returns the rates of that branch. `component` returns the weighted mean rates over all branches of the component. These rates give the mean hazard of the component, because hazard is linear in the rates. |
-| `ds_ruptures(branch_id=None, component=None)` | DataFrame. One row per DS rupture: `ds_rupture_id`, `ds_source_id`, `lon`, `lat` (the location of the DS source), `magnitude`, `strike`, `dip`, `rake`, `hypocentre_depth` and `rate`. Sorted by `ds_rupture_id`. The arguments have the same meaning as in `mfds`. |
+| `ds_ruptures(branch_id=None, component=None)` | DataFrame. One row per DS rupture: `ds_rupture_id`, `ds_source_id`, `lon`, `lat` (the location of the DS source), `upper_seismogenic_depth`, `lower_seismogenic_depth` (of the DS source, in km), `magnitude`, `strike`, `dip`, `rake`, `hypocentre_depth` and `rate`. Sorted by `ds_rupture_id`. The arguments have the same meaning as in `mfds`. |
 | `ds_rupture(ds_rupture_id)` | `DSRupture`. It reads only the rows of one DS source, so it is fast for a few ruptures. It has no rate, because the rate depends on the branch. |
 
 ## DS ruptures

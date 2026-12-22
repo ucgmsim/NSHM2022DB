@@ -54,6 +54,7 @@ def test_branches_all(nshm: NSHMDB) -> None:
         "branch_id",
         "component",
         "weight",
+        "ds_rate_set_id",
         "deformation_model",
         "time_dependent",
         "b_value",
@@ -95,6 +96,13 @@ def test_branches_crustal(nshm: NSHMDB) -> None:
         4.2,
         0.66,
     ]
+
+
+def test_branches_ds_rate_set_id(nshm: NSHMDB) -> None:
+    # The two geodetic branches share nrmlA, the geologic branch uses nrmlB.
+    crustal = nshm.branches("crustal").set_index("nshm_tag")["ds_rate_set_id"]
+    assert crustal[CRU_TAG] == crustal[CRU_TAG_TD] != crustal[CRU_TAG_GEOLOGIC]
+    assert set(crustal) == {101, 102}
 
 
 def test_branches_slab_has_no_deformation_model(nshm: NSHMDB) -> None:
@@ -522,6 +530,8 @@ def test_ds_ruptures_id_and_rate(db_path: Path) -> None:
             "ds_source_id",
             "lon",
             "lat",
+            "upper_seismogenic_depth",
+            "lower_seismogenic_depth",
             "magnitude",
             "strike",
             "dip",
@@ -681,6 +691,22 @@ def test_ds_ruptures_magnitude_not_in_hundredths(db_path: Path) -> None:
     edit_db(db_path, "UPDATE ds_mfd_bin SET magnitude = 5.005 WHERE magnitude = 5.2")
     with NSHMDB(db_path) as nshm, pytest.raises(ValueError, match="hundredths"):
         nshm.ds_ruptures(component="crustal")
+
+
+def test_ds_ruptures_seismogenic_depths(db_path: Path) -> None:
+    edit_db(
+        db_path,
+        f"UPDATE ds_source SET upper_seismogenic_depth = 1, lower_seismogenic_depth = 23 WHERE ds_source_id = {CRU + 2}",
+    )
+    with NSHMDB(db_path) as nshm:
+        for ruptures in (
+            nshm.ds_ruptures(component="crustal"),
+            nshm.ds_ruptures(branch_id=branch_id(nshm, CRU_TAG)),
+        ):
+            one = ruptures[ruptures["ds_source_id"] == CRU + 2]
+            assert set(
+                zip(one["upper_seismogenic_depth"], one["lower_seismogenic_depth"])
+            ) == {(1.0, 23.0)}
 
 
 # read-only
