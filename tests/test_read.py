@@ -17,7 +17,18 @@ from test_build import (  # noqa: F401
 )
 
 from nshmdb import constants, ids
-from nshmdb.read import NSHMDB, NZTM, Component, DSRupture, FaultSection, Rupture
+from nshmdb.read import (
+    DS_ASPECT_RATIO,
+    DS_SCALING_CONSTANT,
+    NSHMDB,
+    NZTM,
+    POINT_MSR_AREA,
+    Component,
+    DSRupture,
+    FaultSection,
+    Rupture,
+    ds_rupture_planes,
+)
 from source_modelling.sources import Fault
 
 HIK_TAGS = (
@@ -876,3 +887,145 @@ def test_ds_rupture_seismogenic_depths(nshm: NSHMDB) -> None:
         upper,
         lower,
     )
+
+
+# DS rupture planes
+
+
+def ds_frame(**columns: object) -> pd.DataFrame:
+    """DS ruptures of one source at East Cape, with the given columns changed."""
+    defaults: dict[str, object] = {
+        "ds_rupture_id": 1,
+        "ds_source_id": 1,
+        "lon": 178.3,
+        "lat": -38.0,
+        "upper_seismogenic_depth": 0.0,
+        "lower_seismogenic_depth": 30.0,
+        "magnitude": 6.5,
+        "strike": 40.0,
+        "dip": 60.0,
+        "rake": 90.0,
+        "hypocentre_depth": 15.0,
+        "rate": 1e-4,
+    }
+    rows = max((len(v) for v in columns.values() if isinstance(v, list)), default=1)
+    return pd.DataFrame({**defaults, **columns}, index=range(rows))
+
+
+def ds_true_geometry(corners: np.ndarray, crs: pyproj.CRS) -> tuple:
+    """Geodesic top edge length (km) and azimuth, and down-dip offset (km)."""
+    to_wgs = pyproj.Transformer.from_crs(crs, 4326, always_xy=True)
+    lon, lat = to_wgs.transform(corners[..., 0], corners[..., 1])
+    geod = pyproj.Geod(ellps="GRS80")
+    azimuth, _, top = geod.inv(lon[:, 0], lat[:, 0], lon[:, 1], lat[:, 1])
+    _, _, horizontal = geod.inv(lon[:, 0], lat[:, 0], lon[:, 3], lat[:, 3])
+    return top / 1000.0, azimuth % 360, horizontal / 1000.0
+
+
+@pytest.mark.parametrize("crs", [NZTM, local_tm(178.3, -38.0)])
+def test_ds_rupture_planes_cscaling(crs: pyproj.CRS) -> None:
+    frame = ds_frame(magnitude=[6.0, 6.5], ds_rupture_id=[1, 2])
+    planes = ds_rupture_planes(frame, "crustal", crs)
+    assert planes.corners.shape == (2, 4, 3)
+    area = 10.0 ** (frame["magnitude"] - DS_SCALING_CONSTANT["crustal"])
+    width = np.sqrt(area / DS_ASPECT_RATIO)
+    np.testing.assert_allclose(planes.width, width)
+    # The plane has the scaled length, width, strike and dip on the ellipsoid,
+    # up to the tangent-plane approximation: the azimuth is measured at a
+    # corner, km away from the source, where true north turns a little.
+    length, azimuth, horizontal = ds_true_geometry(planes.corners, crs)
+    np.testing.assert_allclose(length, area / width, rtol=1e-4)
+    np.testing.assert_allclose(azimuth, 40.0, atol=0.1)
+    depth = planes.corners[..., 2] / 1000.0
+    dz = depth[:, 3] - depth[:, 0]
+    np.testing.assert_allclose(np.degrees(np.arctan2(dz, horizontal)), 60.0, atol=0.01)
+    # Centred on the hypocentre depth, which the layer allows here.
+    np.testing.assert_allclose(depth.mean(axis=1), 15.0)
+    # The grid length is the true length times the scale factor.
+    scale = pyproj.Proj(crs).get_factors(178.3, -38.0).meridional_scale
+    np.testing.assert_allclose(planes.length, area / width * scale)
+
+
+def test_ds_rupture_planes_crs_agree_on_the_ellipsoid() -> None:
+    frame = ds_frame(magnitude=[6.0, 7.5], ds_rupture_id=[1, 2])
+    crs = local_tm(178.3, -38.0)
+    nztm = ds_rupture_planes(frame, "crustal")
+    local = ds_rupture_planes(frame, "crustal", crs)
+    np.testing.assert_array_equal(nztm.width, local.width)
+
+    def lon_lat(corners: np.ndarray, planes_crs: pyproj.CRS) -> tuple:
+        to_wgs = pyproj.Transformer.from_crs(planes_crs, 4326, always_xy=True)
+        return to_wgs.transform(corners[..., 0], corners[..., 1])
+
+    geod = pyproj.Geod(ellps="GRS80")
+    distance = geod.inv(*lon_lat(nztm.corners, NZTM), *lon_lat(local.corners, crs))[2]
+    # The tangent planes of the two CRSs agree to about 1e-4 of the plane
+    # size: 0.14 m for M 6 (9 km long), 5 m for M 7.5 (58 km long).
+    assert (distance.max(axis=1) < [0.2, 6.0]).all()
+
+
+def test_ds_rupture_planes_point_msr() -> None:
+    # The source's magnitudes start at 5.0, so every one of them uses PointMSR.
+    frame = ds_frame(magnitude=[5.0, 7.0], ds_rupture_id=[1, 2])
+    planes = ds_rupture_planes(frame, "slab")
+    np.testing.assert_allclose(planes.width, np.sqrt(POINT_MSR_AREA))
+    depth = planes.corners[..., 2] / 1000.0
+    np.testing.assert_allclose(depth.mean(axis=1), 15.0)
+
+
+def test_ds_rupture_planes_width_cap_keeps_area() -> None:
+    frame = ds_frame(magnitude=7.0, upper_seismogenic_depth=5.0,
+                     lower_seismogenic_depth=15.0)  # fmt: skip
+    planes = ds_rupture_planes(frame, "hikurangi")
+    max_width = 10.0 / np.sin(np.radians(60.0))
+    np.testing.assert_allclose(planes.width, max_width)
+    area = 10.0 ** (7.0 - DS_SCALING_CONSTANT["hikurangi"])
+    length, _, _ = ds_true_geometry(planes.corners, NZTM)
+    np.testing.assert_allclose(length * planes.width, area, rtol=1e-4)
+    depth = planes.corners[0, :, 2] / 1000.0
+    np.testing.assert_allclose(depth, [5.0, 5.0, 15.0, 15.0])
+
+
+@pytest.mark.parametrize(
+    ("hypocentre_depth", "top", "bottom"), [(1.0, 0.0, 8.0), (29.0, 22.0, 30.0)]
+)
+def test_ds_rupture_planes_shift_into_the_layer(
+    hypocentre_depth: float, top: float, bottom: float
+) -> None:
+    # Width 8 / sin(90) = 8 km: magnitude 4.2 + log10(8 * 8 * 1.3).
+    magnitude = DS_SCALING_CONSTANT["crustal"] + np.log10(64 * DS_ASPECT_RATIO)
+    frame = ds_frame(magnitude=magnitude, dip=90.0, hypocentre_depth=hypocentre_depth)
+    planes = ds_rupture_planes(frame, "crustal")
+    depth = planes.corners[0, :, 2] / 1000.0
+    np.testing.assert_allclose(depth, [top, top, bottom, bottom])
+
+
+def test_ds_rupture_planes_shift_moves_down_dip() -> None:
+    # A shallow hypocentre moves the plane down until its top is at the top of
+    # the layer and, at 45 degrees, as far horizontally towards strike + 90.
+    centred = ds_rupture_planes(ds_frame(dip=45.0), "crustal")
+    shifted = ds_rupture_planes(ds_frame(dip=45.0, hypocentre_depth=0.5), "crustal")
+    assert shifted.corners[0, :, 2].min() == pytest.approx(0.0, abs=1e-9)
+    down = shifted.corners[0, :, 2].mean() - 500.0
+    assert down > 0
+    move = shifted.corners.mean(axis=1)[0, :2] - centred.corners.mean(axis=1)[0, :2]
+    factors = pyproj.Proj(NZTM).get_factors(178.3, -38.0)
+    direction = np.degrees(np.arctan2(move[0], move[1])) + factors.meridian_convergence
+    assert direction % 360 == pytest.approx(130.0, abs=1e-6)
+    assert np.hypot(*move) == pytest.approx(down * factors.meridional_scale)
+
+
+def test_ds_rupture_planes_of_database(nshm: NSHMDB) -> None:
+    for component in Component:
+        ds = nshm.ds_ruptures(component=component)
+        planes = ds_rupture_planes(ds, component)
+        assert planes.corners.shape == (len(ds), 4, 3)
+        depth = planes.corners[..., 2] / 1000.0
+        upper = ds["upper_seismogenic_depth"].to_numpy()[:, None]
+        lower = ds["lower_seismogenic_depth"].to_numpy()[:, None]
+        assert (depth >= upper - 1e-9).all() and (depth <= lower + 1e-9).all()
+
+
+def test_ds_rupture_planes_unknown_component() -> None:
+    with pytest.raises(KeyError):
+        ds_rupture_planes(ds_frame(), "nothing")

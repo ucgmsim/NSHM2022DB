@@ -1,11 +1,179 @@
-"""Read the DS sources with their MFDs."""
+"""Read the DS sources with their MFDs, and build their rupture planes."""
 
 import dataclasses
+from typing import NamedTuple
 
+import numpy as np
 import pandas as pd
+import pyproj
+
+from source_modelling.crs import wgs_depth_to_projected
 
 from .. import ids
+from ..constants import Component
 from . import connection
+from .fault_sources import NZTM
+
+# The magnitude scaling of the DS rupture planes. The database does not store
+# it: NSHM v1.0.4 uses the same values for every DS source of a component, and
+# storing them would change the schema for four numbers.
+DS_SCALING_CONSTANT: dict[str, float] = {
+    Component.crustal: 4.20,
+    Component.hikurangi: 4.00,
+    Component.puysegur: 4.00,
+    Component.slab: 4.15,
+}
+"""The constant C of the OpenQuake ``CScalingMSR`` of the DS sources of each
+component, from the NSHM v1.0.4 NRML files: area = 10^(M − C) km²."""
+
+DS_ASPECT_RATIO = 1.3
+"""The rupture aspect ratio (length / width) of the ``CScalingMSR`` DS sources."""
+
+POINT_MSR_AREA = 1e-4
+"""The area, in km², of OpenQuake ``PointMSR``, with aspect ratio 1."""
+
+POINT_MSR_MIN_MAGNITUDE = 5.0
+"""DS sources whose smallest magnitude is at most this use ``PointMSR``: the
+NSHM gives the DS magnitude range that starts at M 5.0 a point scaling."""
+
+
+class DSRupturePlanes(NamedTuple):
+    """The rupture planes of DS ruptures.
+
+    Attributes
+    ----------
+    corners : np.ndarray
+        Shape (n, 4, 3): top left, top right, bottom right and bottom left
+        corners, as (x, y, depth) in metres, x and y in the CRS. The order and
+        units are those of `source_modelling.sources.Plane.bounds`.
+    width : np.ndarray
+        Shape (n,): the down-dip width, in km.
+    length : np.ndarray
+        Shape (n,): the along-strike length on the grid of the CRS, in km.
+        This is the true length times the scale factor of the CRS at the DS
+        source.
+    """
+
+    corners: np.ndarray
+    width: np.ndarray
+    length: np.ndarray
+
+
+def ds_rupture_planes(
+    ds_ruptures: pd.DataFrame, component: str, crs: pyproj.CRS = NZTM
+) -> DSRupturePlanes:
+    """Build the rupture plane of each DS rupture, as OpenQuake does.
+
+    The planes follow OpenQuake's point-source ruptures
+    (``openquake.hazardlib.geo.surface.planar.build_planar`` and
+    ``PointSource._build_corners``):
+
+    1. The area and aspect ratio come from the magnitude scaling. A DS source
+       whose smallest magnitude in `ds_ruptures` is at most
+       `POINT_MSR_MIN_MAGNITUDE` uses ``PointMSR`` (area `POINT_MSR_AREA`,
+       aspect ratio 1). Others use ``CScalingMSR``: area 10^(M − C), with C
+       from `DS_SCALING_CONSTANT`, and aspect ratio `DS_ASPECT_RATIO`.
+    2. The width is capped at the width of the seismogenic layer,
+       (lower − upper seismogenic depth) / sin(dip). A capped plane keeps its
+       area, so its length grows.
+    3. The plane is centred on the DS source at the hypocentre depth. If it
+       crosses the top or bottom of the seismogenic layer, it moves down dip
+       until it fits (OpenQuake's vertical shift, with the default down-dip
+       hypocentre fraction 0.5).
+
+    The planes are built in the tangent plane of `crs` at each DS source:
+    directions are grid bearings (true bearing minus the meridian
+    convergence) and horizontal lengths are scaled by the point scale factor
+    of `crs` there. The planes of two CRSs agree on the ellipsoid to about
+    1e-4 of the plane size. The function is vectorised and builds no
+    `Plane` objects.
+
+    Parameters
+    ----------
+    ds_ruptures : pd.DataFrame
+        DS ruptures, with the columns of `DSSourceReader.ds_ruptures`. Pass
+        every magnitude of each DS source, because the scaling relation is
+        chosen from its smallest magnitude in the frame.
+    component : str
+        The component of the DS ruptures, which sets the scaling constant.
+    crs : pyproj.CRS, default NZTM
+        A projected CRS with metre units.
+
+    Returns
+    -------
+    DSRupturePlanes
+        The corners, widths and grid lengths of the planes, in the order of
+        `ds_ruptures`.
+
+    Raises
+    ------
+    KeyError
+        If `component` is not a component.
+    """
+    scaling_constant = DS_SCALING_CONSTANT[component]
+    magnitude = ds_ruptures["magnitude"].to_numpy()
+    point = (
+        ds_ruptures.groupby("ds_source_id")["magnitude"].transform("min").to_numpy()
+        <= POINT_MSR_MIN_MAGNITUDE + 1e-6
+    )
+    area = np.where(point, POINT_MSR_AREA, 10.0 ** (magnitude - scaling_constant))
+    aspect_ratio = np.where(point, 1.0, DS_ASPECT_RATIO)
+    upper = ds_ruptures["upper_seismogenic_depth"].to_numpy()
+    lower = ds_ruptures["lower_seismogenic_depth"].to_numpy()
+    dip = np.radians(ds_ruptures["dip"].to_numpy())
+    max_width = (lower - upper) / np.sin(dip)
+    width = np.sqrt(area / aspect_ratio)
+    length = area / width
+    capped = width > max_width
+    width = np.where(capped, max_width, width)
+    length = np.where(capped, area / width, length)
+    half_length = length / 2
+    half_horizontal = width * np.cos(dip) / 2
+    half_vertical = width * np.sin(dip) / 2
+
+    # Vertical shift to keep the plane inside the seismogenic layer.
+    centre_depth = ds_ruptures["hypocentre_depth"].to_numpy()
+    shift = upper - (centre_depth - half_vertical)
+    shift = np.where(
+        shift < 0, np.minimum(lower - (centre_depth + half_vertical), 0.0), shift
+    )
+    centre_depth = centre_depth + shift
+
+    # Grid directions: grid bearing = true bearing - meridian convergence. The
+    # projection is conformal, so the scale is the same in every direction.
+    lon = ds_ruptures["lon"].to_numpy()
+    lat = ds_ruptures["lat"].to_numpy()
+    factors = pyproj.Proj(crs).get_factors(lon, lat)
+    strike = np.radians(ds_ruptures["strike"].to_numpy() - factors.meridian_convergence)
+    scale = factors.meridional_scale
+    along = np.column_stack([np.sin(strike), np.cos(strike)])
+    down = np.column_stack([np.cos(strike), -np.sin(strike)])  # strike + 90
+    # The horizontal move of the centre that goes with the vertical shift.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        move = (
+            np.where(half_vertical > 0, shift / half_vertical * half_horizontal, 0.0)
+            * scale
+        )
+    # In km, as (x, y), so that the arithmetic matches OpenQuake's in km.
+    centre = (
+        wgs_depth_to_projected(np.column_stack([lat, lon]), crs) / 1000.0
+        + move[:, None] * down
+    )
+    along_half = (half_length * scale)[:, None] * along
+    down_half = (half_horizontal * scale)[:, None] * down
+    xy = np.stack(
+        [
+            centre - along_half - down_half,
+            centre + along_half - down_half,
+            centre + along_half + down_half,
+            centre - along_half + down_half,
+        ],
+        axis=1,
+    )
+    top, bottom = centre_depth - half_vertical, centre_depth + half_vertical
+    depth = np.stack([top, top, bottom, bottom], axis=1)
+    corners = np.concatenate([xy, depth[:, :, None]], axis=2) * 1000.0
+    return DSRupturePlanes(corners, width, length * scale)
 
 
 @dataclasses.dataclass(frozen=True)

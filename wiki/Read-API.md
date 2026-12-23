@@ -94,6 +94,25 @@ faults = rupture.faults_in(local)
 
 A vertical plane has a dip direction of 0 in `source_modelling`, whatever the dip direction of its fault section.
 
+## DS rupture planes
+
+The database stores the nodal planes and hypocentre depths of the DS sources, not their magnitude scaling. `ds_rupture_planes(ds_ruptures, component, crs=NZTM)` builds the finite plane of every row of a `ds_ruptures` frame, as OpenQuake builds point-source ruptures (`build_planar`, `PointSource._build_corners`). It is vectorised: a million rows take under a second. It returns a `DSRupturePlanes` named tuple:
+
+- `corners`: shape (n, 4, 3), top left, top right, bottom right, bottom left, as (x, y, depth) in metres in `crs`, the layout of `Plane.bounds`.
+- `width`: the down-dip width, in km.
+- `length`: the along-strike length on the grid of `crs`, in km (the true length times the scale factor at the source).
+
+The magnitude scaling is in module constants, from the NSHM v1.0.4 NRML files:
+
+| Constant | Value |
+|---|---|
+| `DS_SCALING_CONSTANT` | `CScalingMSR` constant C, area = 10^(M − C) km²: crustal 4.20, hikurangi 4.00, puysegur 4.00, slab 4.15 |
+| `DS_ASPECT_RATIO` | 1.3, the aspect ratio of the `CScalingMSR` sources |
+| `POINT_MSR_AREA` | 1e-4 km², OpenQuake `PointMSR`, with aspect ratio 1 |
+| `POINT_MSR_MIN_MAGNITUDE` | 5.0: a DS source whose smallest magnitude in the frame is at most this uses `PointMSR` |
+
+The width is capped at the width of the seismogenic layer, keeping the area. A plane that crosses the top or bottom of the layer moves down dip until it fits; the `hypocentre_depth` column keeps the depth the GMMs take. Pass every magnitude of each DS source, because the scaling relation is chosen from its smallest magnitude in the frame.
+
 ## Plane area and rupture area
 
 The sum of the plane areas of a rupture is not the same as the rupture `area`. In NSHM v1.0.4, (plane area − `area`) / `area` is:
