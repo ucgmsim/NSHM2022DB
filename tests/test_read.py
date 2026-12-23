@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyproj
 import pytest
 from test_build import (  # noqa: F401
     CRU_TAG,
@@ -16,7 +17,7 @@ from test_build import (  # noqa: F401
 )
 
 from nshmdb import constants, ids
-from nshmdb.read import NSHMDB, Component, DSRupture, FaultSection, Rupture
+from nshmdb.read import NSHMDB, NZTM, Component, DSRupture, FaultSection, Rupture
 from source_modelling.sources import Fault
 
 HIK_TAGS = (
@@ -395,6 +396,79 @@ def test_fault_section_planes_follow_trace(
         # north turns by 0.35 degrees against the grid along a segment of 0.5
         # degrees of longitude, so the corners agree only to that.
         assert plane.dip_dir == pytest.approx(dip_direction, abs=0.5)
+
+
+def test_fault_section_planes_in_default_is_nztm(nshm: NSHMDB) -> None:
+    rupture = nshm.rupture(CRU + 2)
+    for section in rupture.sections:
+        for default, nztm, explicit in zip(
+            section.planes, section.planes_in(), section.planes_in(NZTM), strict=True
+        ):
+            assert default.crs == nztm.crs == explicit.crs == NZTM
+            np.testing.assert_array_equal(default.bounds, nztm.bounds)
+            np.testing.assert_array_equal(default.bounds, explicit.bounds)
+    faults, faults_in = rupture.faults, rupture.faults_in()
+    assert list(faults) == list(faults_in)
+    for name, fault in faults.items():
+        np.testing.assert_array_equal(fault.bounds, faults_in[name].bounds)
+
+
+def local_tm(lon: float, lat: float) -> pyproj.CRS:
+    return pyproj.CRS.from_proj4(
+        f"+proj=tmerc +lat_0={lat} +lon_0={lon} +k=1 +x_0=0 +y_0=0 +ellps=GRS80 +units=m"
+    )
+
+
+# East Cape, 5.5 degrees east of the NZTM central meridian (k = 1.0035).
+FAR_EAST_TRACE = np.array([[178.3, -38.0], [178.6, -38.4], [178.7, -38.9]])
+FAR_EAST_SITE = (177.9, -38.6)  # (lon, lat)
+
+
+def test_fault_section_planes_in_local_crs_keeps_geodesic_distances() -> None:
+    section = FaultSection(1, 0, "f", "s", FAR_EAST_TRACE, 30.0, 120.0, 90.0, 2.0, 20.0)
+    crs = local_tm(*FAR_EAST_TRACE.mean(axis=0))
+    nztm_planes, local_planes = section.planes, section.planes_in(crs)
+    assert all(plane.crs == crs for plane in local_planes)
+    geod = pyproj.Geod(ellps="GRS80")
+
+    def errors(planes: list) -> np.ndarray:
+        # Relative errors of the top edge lengths, the down-dip widths and the
+        # distances from a site to each corner, against the geodesic values.
+        site = pyproj.Transformer.from_crs(4326, planes[0].crs, always_xy=True)
+        site_xy = np.array(site.transform(*FAR_EAST_SITE))
+        out = []
+        for plane in planes:
+            lat_lon = plane.corners[:, :2]
+            top = geod.line_length(lat_lon[:2, 1], lat_lon[:2, 0])
+            out.append(plane.length_m / top - 1)
+            out.append(plane.width / ((20.0 - 2.0) / np.sin(np.radians(30.0))) - 1)
+            for (lat, lon), corner in zip(lat_lon, plane.bounds[:, :2], strict=True):
+                true = geod.inv(*FAR_EAST_SITE, lon, lat)[2]
+                out.append(np.linalg.norm(corner - site_xy) / true - 1)
+        return np.abs(out)
+
+    nztm_errors, local_errors = errors(nztm_planes), errors(local_planes)
+    assert nztm_errors.max() > 2e-3  # NZTM stretches by about 0.35 % here
+    assert local_errors.max() < 1e-4
+    # The corners are in the same place, whatever the CRS.
+    for nztm, local in zip(nztm_planes, local_planes, strict=True):
+        np.testing.assert_allclose(nztm.corners[:2], local.corners[:2], atol=1e-9)
+
+
+def test_rupture_faults_in_local_crs() -> None:
+    sections = [
+        FaultSection(
+            i, i, "A", f"A {i}", FAR_EAST_TRACE[i : i + 2], 60.0, 120.0, 90.0, 0.0, 15.0
+        )  # fmt: skip
+        for i in range(2)
+    ]
+    rupture = Rupture("crustal", CRU, 0, 7.0, 90.0, 1.0, 1.0, sections)
+    crs = local_tm(178.5, -38.5)
+    faults = rupture.faults_in(crs)
+    assert list(faults) == list(rupture.faults) == ["A"]
+    assert all(plane.crs == crs for plane in faults["A"].planes)
+    # Grid lengths in NZTM are stretched by k > 1 here, not in the local CRS.
+    assert faults["A"].length < rupture.faults["A"].length / 1.002
 
 
 def test_fault_section_null_dip_direction(db_path: Path) -> None:

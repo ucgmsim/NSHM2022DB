@@ -7,16 +7,17 @@ from typing import Self
 
 import numpy as np
 import pandas as pd
+import pyproj
 
 from qcore import geo
-from source_modelling import crs
+from source_modelling.crs import validate_crs, wgs_depth_to_projected
 from source_modelling.sources import Fault, Plane
 
 from .. import constants
 from . import connection
 
-# The NSHM is a New Zealand model, so its planes are always in NZTM.
-_NZTM = crs.validate_crs(2193)
+NZTM = validate_crs(2193)
+"""NZTM (EPSG:2193), the default CRS of the fault geometry."""
 
 _SECTION_COLUMNS = """fault_section.fault_section_id, fault_section.nshm_fault_id, fault.name AS fault_name, fault_section.name,
     fault_section.trace, fault_section.dip, fault_section.dip_direction, fault_section.rake,
@@ -97,14 +98,37 @@ class FaultSection:
 
     @property
     def planes(self) -> list[Plane]:
-        """Return one plane for each segment of the trace.
+        """Return one plane for each segment of the trace, in NZTM.
 
         Returns
         -------
         list[Plane]
-            The planes, in trace order, in NZTM (EPSG:2193).
+            The planes, in trace order, in NZTM (EPSG:2193). The same as
+            ``planes_in(NZTM)``.
         """
-        trace = crs.wgs_depth_to_projected(self.trace[:, ::-1], _NZTM)
+        return self.planes_in(NZTM)
+
+    def planes_in(self, crs: pyproj.CRS = NZTM) -> list[Plane]:
+        """Return one plane for each segment of the trace, in a given CRS.
+
+        The trace points are projected to `crs`, and `dip_direction` (a
+        true bearing) becomes a grid bearing of `crs` at the first point of
+        each trace segment. A projection keeps the lengths near its origin,
+        so a transverse Mercator CRS centred on the fault gives plane lengths
+        and distances closer to the geodesic ones than NZTM does far from
+        173°E.
+
+        Parameters
+        ----------
+        crs : pyproj.CRS, default NZTM
+            A projected CRS with metre units.
+
+        Returns
+        -------
+        list[Plane]
+            The planes, in trace order, in `crs`.
+        """
+        trace = wgs_depth_to_projected(self.trace[:, ::-1], crs)
         return [
             Plane.from_projected_trace(
                 trace[i : i + 2],
@@ -112,7 +136,7 @@ class FaultSection:
                 self.lower_depth,
                 self.dip,
                 dip_dir=self.dip_direction,
-                crs=_NZTM,
+                crs=crs,
             )
             for i in range(len(trace) - 1)
         ]
@@ -197,9 +221,28 @@ class Rupture:
 
     @property
     def faults(self) -> dict[str, Fault]:
-        """Return the geometry of the rupture, by fault name.
+        """Return the geometry of the rupture in NZTM, by fault name.
 
-        The keys are the keys of `fault_parts`.
+        The keys are the keys of `fault_parts`. The same as
+        ``faults_in(NZTM)``.
+
+        Returns
+        -------
+        dict[str, Fault]
+            The faults of the rupture, by fault name.
+        """
+        return self.faults_in(NZTM)
+
+    def faults_in(self, crs: pyproj.CRS = NZTM) -> dict[str, Fault]:
+        """Return the geometry of the rupture in a given CRS, by fault name.
+
+        The keys are the keys of `fault_parts`. The planes are those of
+        `FaultSection.planes_in`.
+
+        Parameters
+        ----------
+        crs : pyproj.CRS, default NZTM
+            A projected CRS with metre units.
 
         Returns
         -------
@@ -207,7 +250,7 @@ class Rupture:
             The faults of the rupture, by fault name.
         """
         return {
-            name: Fault([plane for section in part for plane in section.planes])
+            name: Fault([plane for section in part for plane in section.planes_in(crs)])
             for name, part in self.fault_parts.items()
         }
 
