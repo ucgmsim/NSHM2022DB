@@ -17,7 +17,16 @@ from test_build import (  # noqa: F401
 )
 
 from nshmdb import constants, ids
-from nshmdb.read import NSHMDB, NZTM, Component, DSRupture, FaultSection, Rupture
+from nshmdb.read import (
+    NSHMDB,
+    NZTM,
+    Component,
+    DSRupture,
+    FaultSection,
+    Rupture,
+    RuptureParameters,
+    rupture_parameters,
+)
 from source_modelling.sources import Fault
 
 HIK_TAGS = (
@@ -469,6 +478,71 @@ def test_rupture_faults_in_local_crs() -> None:
     assert all(plane.crs == crs for plane in faults["A"].planes)
     # Grid lengths in NZTM are stretched by k > 1 here, not in the local CRS.
     assert faults["A"].length < rupture.faults["A"].length / 1.002
+
+
+# rupture parameters
+
+
+def test_rupture_parameters_one_section() -> None:
+    section = FaultSection(1, 0, "f", "s", FAR_EAST_TRACE, 60.0, 120.0, 90.0, 2.0, 15.0)
+    rupture = Rupture("crustal", CRU, 0, 7.0, 90.0, 1.0, 1.0, [section])
+    # In a local CRS the planes have their true dip and width.
+    params = rupture.parameters(local_tm(178.5, -38.5))
+    assert params.ztor == pytest.approx(2.0)
+    assert params.zbot == pytest.approx(15.0)
+    assert params.hypocentre_depth == pytest.approx(8.5)
+    assert params.dip == pytest.approx(60.0, abs=1e-3)
+    assert params.width == pytest.approx(13.0 / np.sin(np.radians(60.0)), rel=1e-4)
+    # NZTM stretches the horizontal part of the width only, so the depths
+    # agree and the dip and width differ a little.
+    nztm = rupture.parameters()
+    assert (nztm.ztor, nztm.zbot, nztm.hypocentre_depth) == pytest.approx(
+        (params.ztor, params.zbot, params.hypocentre_depth)
+    )
+    assert nztm.dip == pytest.approx(60.0, abs=0.2)
+
+
+def test_rupture_parameters_are_area_weighted() -> None:
+    # A shallow, steep section and a deep, gentle one of different sizes.
+    shallow = FaultSection(
+        1, 0, "A", "a", FAR_EAST_TRACE[:2], 70.0, 120.0, 90.0, 0.0, 10.0
+    )
+    deep = FaultSection(
+        2, 1, "B", "b", FAR_EAST_TRACE[1:], 30.0, 120.0, 90.0, 5.0, 25.0
+    )
+    rupture = Rupture("crustal", CRU, 0, 7.0, 90.0, 1.0, 1.0, [shallow, deep])
+    planes = shallow.planes + deep.planes
+    area = np.array([p.length * p.width for p in planes])
+    params = rupture.parameters()
+    assert params == rupture_parameters(planes)
+    assert isinstance(params, RuptureParameters)
+    assert params.ztor == pytest.approx(0.0)
+    assert params.zbot == pytest.approx(25.0)
+    assert params.hypocentre_depth == pytest.approx(
+        np.average([5.0, 15.0], weights=area)
+    )
+    assert params.dip == pytest.approx(
+        np.average([p.dip for p in planes], weights=area)
+    )
+    assert params.width == pytest.approx(
+        np.average([p.width for p in planes], weights=area)
+    )
+    assert 30.0 < params.dip < 70.0
+
+
+def test_rupture_parameters_of_database_rupture(nshm: NSHMDB) -> None:
+    rupture = nshm.rupture(CRU + 2)
+    params = rupture.parameters()
+    # Every section of the test model goes from 0 to 15 km at 60 degrees.
+    assert (params.ztor, params.zbot, params.hypocentre_depth) == pytest.approx(
+        (0.0, 15.0, 7.5)
+    )
+    assert params.dip == pytest.approx(60.0, abs=0.1)
+
+
+def test_rupture_parameters_need_planes() -> None:
+    with pytest.raises(ValueError, match="at least one plane"):
+        rupture_parameters([])
 
 
 def test_fault_section_null_dip_direction(db_path: Path) -> None:

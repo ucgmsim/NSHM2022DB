@@ -67,7 +67,7 @@ For example, DS source 1000001 at magnitude 5.05, with plane rank 1 and depth ra
 |---|---|---|
 | `FaultSection` | `fault_section_id`, `nshm_fault_id`, `fault_name`, `name`, `trace` ((n, 2) array of lon, lat), `dip`, `dip_direction`, `rake`, `upper_depth`, `lower_depth` | `planes`: one `source_modelling` `Plane` per trace segment, in NZTM. `planes_in(crs)`: the same planes in another projected CRS. |
 | `DSRupture` | `ds_rupture_id`, `ds_source_id`, `nshm_source_id`, `component`, `lon`, `lat`, `upper_seismogenic_depth`, `lower_seismogenic_depth`, `magnitude`, `strike`, `dip`, `rake`, `hypocentre_depth` | None. The dataclass is frozen. |
-| `Rupture` | `component`, `fault_rupture_id`, `nshm_rupture_index`, `magnitude`, `rake`, `area`, `length`, `sections` (fault sections in rupture order) | `faults`: a dict of name to `source_modelling` `Fault`, in NZTM. `faults_in(crs)`: the same in another projected CRS. `fault_parts`: the fault sections of each fault, with the same keys. |
+| `Rupture` | `component`, `fault_rupture_id`, `nshm_rupture_index`, `magnitude`, `rake`, `area`, `length`, `sections` (fault sections in rupture order) | `faults`: a dict of name to `source_modelling` `Fault`, in NZTM. `faults_in(crs)`: the same in another projected CRS. `parameters(crs)`: the GMM parameters, a `RuptureParameters`. `fault_parts`: the fault sections of each fault, with the same keys. |
 
 ## Fault geometry
 
@@ -93,6 +93,20 @@ faults = rupture.faults_in(local)
 - **Subduction:** the fault sections of an interface do not connect in a line, so each fault section is one `Fault`. The key is `"<fault name>: <fault section name>"`.
 
 A vertical plane has a dip direction of 0 in `source_modelling`, whatever the dip direction of its fault section.
+
+## Rupture parameters for ground-motion models
+
+`Rupture.parameters(crs=NZTM)` returns a frozen `RuptureParameters` with the finite-rupture parameters GMMs take, from the planes of `faults_in(crs)`. `rupture_parameters(planes)` computes the same from a list of planes, so code that caches the planes of each fault section can reuse them. The weight of a plane is its length times its width.
+
+| Field | Definition |
+|---|---|
+| `dip` | Mean plane dip, in degrees, weighted by plane area. |
+| `width` | Mean plane down-dip width, in km, weighted by plane area. |
+| `ztor` | Least depth of any plane corner, in km. |
+| `zbot` | Greatest depth of any plane corner, in km. |
+| `hypocentre_depth` | Mean plane mid-depth, in km, weighted by plane area. |
+
+The NSHM gives fault ruptures no hypocentre. `hypocentre_depth` is a convention: the area-weighted mean depth of the planes, which is the middle of the depth range when all planes share one. The depths do not depend on the CRS. The dip and width do slightly, because NZTM stretches the horizontal part of the width.
 
 ## Plane area and rupture area
 
