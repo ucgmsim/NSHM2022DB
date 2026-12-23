@@ -3,6 +3,7 @@
 import dataclasses
 import json
 import sqlite3
+from collections.abc import Sequence
 from typing import Self
 
 import numpy as np
@@ -22,6 +23,74 @@ NZTM = validate_crs(2193)
 _SECTION_COLUMNS = """fault_section.fault_section_id, fault_section.nshm_fault_id, fault.name AS fault_name, fault_section.name,
     fault_section.trace, fault_section.dip, fault_section.dip_direction, fault_section.rake,
     fault_section.upper_depth, fault_section.lower_depth"""
+
+
+@dataclasses.dataclass(frozen=True)
+class RuptureParameters:
+    """The finite-rupture parameters that ground-motion models take.
+
+    Attributes
+    ----------
+    dip : float
+        The dip, in degrees: the mean of the plane dips, weighted by plane
+        area.
+    width : float
+        The down-dip width, in km: the mean of the plane widths, weighted by
+        plane area.
+    ztor : float
+        The depth to the top of the rupture, in km: the least depth of any
+        plane corner.
+    zbot : float
+        The depth to the bottom of the rupture, in km: the greatest depth of
+        any plane corner.
+    hypocentre_depth : float
+        The hypocentre depth, in km. The NSHM gives fault ruptures no
+        hypocentre, so this is a convention: the mean of the plane
+        mid-depths (the mean depth of the four corners), weighted by plane
+        area. For a rupture of planes with the same depth range, it is the
+        middle of that range.
+    """
+
+    dip: float
+    width: float
+    ztor: float
+    zbot: float
+    hypocentre_depth: float
+
+
+def rupture_parameters(planes: Sequence[Plane]) -> RuptureParameters:
+    """Return the ground-motion model parameters of a rupture from its planes.
+
+    The weight of a plane is its length times its width, as measured in the
+    CRS of the planes.
+
+    Parameters
+    ----------
+    planes : Sequence[Plane]
+        The planes of the rupture, for example of every fault of
+        `Rupture.faults_in`.
+
+    Returns
+    -------
+    RuptureParameters
+        The parameters.
+
+    Raises
+    ------
+    ValueError
+        If `planes` is empty.
+    """
+    if not planes:
+        raise ValueError("A rupture needs at least one plane.")
+    depth = np.array([plane.bounds[:, 2] for plane in planes]) / 1000.0  # (P, 4) km
+    area = np.array([plane.length * plane.width for plane in planes])
+    return RuptureParameters(
+        dip=float(np.average([plane.dip for plane in planes], weights=area)),
+        width=float(np.average([plane.width for plane in planes], weights=area)),
+        ztor=float(depth.min()),
+        zbot=float(depth.max()),
+        hypocentre_depth=float(np.average(depth.mean(axis=1), weights=area)),
+    )
 
 
 @dataclasses.dataclass
@@ -253,6 +322,27 @@ class Rupture:
             name: Fault([plane for section in part for plane in section.planes_in(crs)])
             for name, part in self.fault_parts.items()
         }
+
+    def parameters(self, crs: pyproj.CRS = NZTM) -> RuptureParameters:
+        """Return the ground-motion model parameters of the rupture.
+
+        See `RuptureParameters` for the definitions, including the
+        hypocentre depth convention. The depths do not depend on `crs`; the
+        dip and width do slightly, because grid lengths do.
+
+        Parameters
+        ----------
+        crs : pyproj.CRS, default NZTM
+            The projected CRS to build the planes in, as for `faults_in`.
+
+        Returns
+        -------
+        RuptureParameters
+            The parameters.
+        """
+        return rupture_parameters(
+            [plane for fault in self.faults_in(crs).values() for plane in fault.planes]
+        )
 
 
 class FaultSourceReader(connection.Connection):

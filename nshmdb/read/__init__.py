@@ -19,10 +19,26 @@ the branches of the component, or the rates of one branch.
 
 from ..constants import Component
 from .ds_sources import DSRupture, DSSourceReader
-from .fault_sources import NZTM, FaultSection, FaultSourceReader, Rupture
+from .fault_sources import (
+    NZTM,
+    FaultSection,
+    FaultSourceReader,
+    Rupture,
+    RuptureParameters,
+    rupture_parameters,
+)
 from .logic_tree import LogicTreeReader
 
-__all__ = ["NSHMDB", "NZTM", "Component", "DSRupture", "FaultSection", "Rupture"]
+__all__ = [
+    "NSHMDB",
+    "NZTM",
+    "Component",
+    "DSRupture",
+    "FaultSection",
+    "Rupture",
+    "RuptureParameters",
+    "rupture_parameters",
+]
 
 
 class NSHMDB(LogicTreeReader, FaultSourceReader, DSSourceReader):
