@@ -430,6 +430,7 @@ source = { editable = "." }
 dependencies = [
     { name = "numpy" },
     { name = "pandas" },
+    { name = "pyproj" },
     { name = "qcore-utils" },
     { name = "requests" },
     { name = "source-modelling" },
@@ -457,6 +458,7 @@ types = [
 requires-dist = [
     { name = "numpy", specifier = ">=1.26.0" },
     { name = "pandas", specifier = ">=2.1.1" },
+    { name = "pyproj", specifier = ">=3.6" },
     { name = "qcore-utils", extras = ["cli"], specifier = ">=2026.8.2" },
     { name = "requests", specifier = ">=2.32.0" },
     { name = "source-modelling", specifier = ">=2026.12.1" },

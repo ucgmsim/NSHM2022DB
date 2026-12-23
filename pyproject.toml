@@ -12,6 +12,7 @@ dynamic = ["version"]
 dependencies = [
     "numpy>=1.26.0",
     "pandas>=2.1.1",
+    "pyproj>=3.6",
     "qcore-utils[cli]>=2026.8.2",
     "requests>=2.32.0",
     "source-modelling>=2026.12.1",
