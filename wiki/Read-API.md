@@ -65,9 +65,9 @@ For example, DS source 1000001 at magnitude 5.05, with plane rank 1 and depth ra
 
 | Dataclass | Fields | Geometry |
 |---|---|---|
-| `FaultSection` | `fault_section_id`, `nshm_fault_id`, `fault_name`, `name`, `trace` ((n, 2) array of lon, lat), `dip`, `dip_direction`, `rake`, `upper_depth`, `lower_depth` | `planes`: one `source_modelling` `Plane` per trace segment. |
+| `FaultSection` | `fault_section_id`, `nshm_fault_id`, `fault_name`, `name`, `trace` ((n, 2) array of lon, lat), `dip`, `dip_direction`, `rake`, `upper_depth`, `lower_depth` | `planes`: one `source_modelling` `Plane` per trace segment, in NZTM. `planes_in(crs)`: the same planes in another projected CRS. |
 | `DSRupture` | `ds_rupture_id`, `ds_source_id`, `nshm_source_id`, `component`, `lon`, `lat`, `upper_seismogenic_depth`, `lower_seismogenic_depth`, `magnitude`, `strike`, `dip`, `rake`, `hypocentre_depth` | None. The dataclass is frozen. |
-| `Rupture` | `component`, `fault_rupture_id`, `nshm_rupture_index`, `magnitude`, `rake`, `area`, `length`, `sections` (fault sections in rupture order) | `faults`: a dict of name to `source_modelling` `Fault`. `fault_parts`: the fault sections of each fault, with the same keys. |
+| `Rupture` | `component`, `fault_rupture_id`, `nshm_rupture_index`, `magnitude`, `rake`, `area`, `length`, `sections` (fault sections in rupture order) | `faults`: a dict of name to `source_modelling` `Fault`, in NZTM. `faults_in(crs)`: the same in another projected CRS. `fault_parts`: the fault sections of each fault, with the same keys. |
 
 ## Fault geometry
 
@@ -77,7 +77,14 @@ The database stores the fault section geometry as the NSHM defines it: a trace, 
 2. The plane goes down at `dip` in the direction `dip_direction` to `lower_depth`.
 3. The hikurangi fault sections have no dip direction in the NSHM files. The API uses the direction 90° clockwise from the direction of the trace, as in the NSHM right-hand rule.
 
-The planes are always in NZTM (EPSG:2193): `plane.crs` is EPSG:2193 and `plane.bounds` is (easting, northing, depth) in metres. `dip_direction` is a true bearing. `source_modelling` converts it to an NZTM grid bearing at the first point of each trace segment.
+`planes` and `faults` are in NZTM (EPSG:2193), exported as `nshmdb.read.NZTM`: `plane.crs` is EPSG:2193 and `plane.bounds` is (easting, northing, depth) in metres. `dip_direction` is a true bearing. `source_modelling` converts it to a grid bearing at the first point of each trace segment.
+
+`FaultSection.planes_in(crs)` and `Rupture.faults_in(crs)` build the same planes in any projected CRS with metre units; the default is NZTM, so `planes_in()` equals `planes`. NZTM stretches horizontal lengths by its scale factor k, up to 1.8 % at the east of the hikurangi interface (see below). A transverse Mercator CRS centred on the rupture, for example `+proj=tmerc +lat_0=<lat> +lon_0=<lon> +k=1 +ellps=GRS80 +units=m`, keeps grid distances within about 0.01 % of geodesic distances for some 100 km around its origin:
+
+```python
+local = pyproj.CRS.from_proj4("+proj=tmerc +lat_0=-38.5 +lon_0=178.5 +k=1 +ellps=GRS80 +units=m")
+faults = rupture.faults_in(local)
+```
 
 `Rupture.faults` groups the planes into faults:
 
@@ -102,4 +109,4 @@ The sum of the plane areas of a rupture is not the same as the rupture `area`. I
 - **The sphere and the WGS84 ellipsoid give slightly different lengths:** the true (WGS84) area differs from `area` by −0.4 % to +0.2 % for hikurangi, and by less than 0.13 % for puysegur. This reduces the hikurangi excess from +0.88 % (NZTM only) to the +0.7 % median.
 - **Crustal planes are smaller at bends of the trace:** a fault section has one dip direction, but its trace can bend. Each trace segment goes down along the one dip direction. If a segment is not perpendicular to the dip direction, the plane is a skewed parallelogram, with a smaller area than length times down-dip width. For a segment at an angle θ from the perpendicular, on a fault with dip δ, the area ratio is √(cos²δ · cos²θ + sin²δ). Vertical faults and straight traces have no loss.
 
-The planes are correct in position: their top edges, depth ranges and dips match the fault sections. Use the planes for geometry, for example distances and rupture extents. Horizontal lengths and distances measured in NZTM have the same scale error, up to 1.8 % for the east of the hikurangi interface. Use the rupture `magnitude` and `area`, not the plane areas, for magnitudes and rates.
+The planes are correct in position: their top edges, depth ranges and dips match the fault sections. Use the planes for geometry, for example distances and rupture extents. Horizontal lengths and distances measured in NZTM have the same scale error, up to 1.8 % for the east of the hikurangi interface; use `faults_in` with a local CRS to avoid it. Use the rupture `magnitude` and `area`, not the plane areas, for magnitudes and rates.
